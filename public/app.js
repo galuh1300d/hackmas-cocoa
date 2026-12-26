@@ -112,6 +112,25 @@ function toolLine(t) {
   return wrap;
 }
 
+// Tiny markdown-ish renderer: **bold**, *italic*, `code`, and "- " bullets.
+// Built from DOM nodes (never innerHTML) so model output can't inject markup.
+function appendRich(container, text) {
+  const lines = String(text).split('\n');
+  lines.forEach((line, i) => {
+    if (i) container.append(document.createTextNode('\n'));
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    const body = bullet ? `• ${bullet[1]}` : line.replace(/^#{1,4}\s+/, '');
+    const parts = body.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^\*\*[^*]+\*\*$/.test(part)) container.append(el('strong', '', part.slice(2, -2)));
+      else if (/^\*[^*]+\*$/.test(part)) container.append(el('em', '', part.slice(1, -1)));
+      else if (/^`[^`]+`$/.test(part)) container.append(el('code', 'code', part.slice(1, -1)));
+      else container.append(document.createTextNode(part));
+    }
+  });
+}
+
 function renderMessage(m, { scroll = false } = {}) {
   const row = el('div', `msg ${m.role}${m.reminder ? ' reminder' : ''}${m.error ? ' error' : ''}`);
   const bubble = el('div', 'bubble');
@@ -121,7 +140,7 @@ function renderMessage(m, { scroll = false } = {}) {
     bubble.append(tools);
   }
   const text = el('div', '');
-  text.textContent = m.content;
+  appendRich(text, m.content || '');
   bubble.append(text);
   if (m.meta) bubble.append(el('span', 'meta', m.meta));
   row.append(bubble);

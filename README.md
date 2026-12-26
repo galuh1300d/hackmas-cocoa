@@ -6,7 +6,11 @@ She remembers you (memory lives on the Sprite's own disk), reminds you of things
 
 **Code:** https://github.com/galuh1300d/hackmas-cocoa  
 **Live demo:** https://cocoa-cambj.sprites.app  
-**Video demo:** [`demo/cocoa-demo.mp4`](demo/cocoa-demo.mp4) (also posted on X with [@flydotio](https://x.com/flydotio) tagged)
+**Video demo (53s, real screen recording of the live Sprite):** [`demo/cocoa-demo.mp4`](demo/cocoa-demo.mp4)
+
+![Cocoa's live UI on its Fly.io Sprite — morning briefing, memory wall, reminders and connector chips](demo/screenshot.jpg)
+
+*53-second demo:* `demo/cocoa-demo.mp4` — the live UI on `cocoa-cambj.sprites.app`: I ask Cocoa to remember a fact, search the web, and set a 20-second reminder; the tool chips, memory wall, Exa-cited answer and the self-firing reminder appear live ([still frame](demo/reminder-fired.jpg)).
 
 ---
 
@@ -15,7 +19,7 @@ She remembers you (memory lives on the Sprite's own disk), reminds you of things
 | Hack-mas requirement | How Cocoa does it |
 | --- | --- |
 | Personal agent **running on a Sprite** | The whole thing — Express-free Node server, agent loop, memory files, reminders and morning ritual — runs on a single Fly.io Sprite. Nothing runs on the owner's laptop. |
-| **Uses at least one Sprites connector** | Two connectors, both only visible to the Sprite through the Sprites gateway: the **LLM** (custom API connector → Groq `openai/gpt-oss-120b`, with ordered provider failover built in) and **Exa** (official search connector → `web_search` / `read_page`). The Sprite only knows `conn_…` ids and a `sprite.internal` gateway URL — no API key ever enters the Sprite. |
+| **Uses at least one Sprites connector** | Two connectors, both only reachable by the Sprite through the Sprites gateway: the **LLM** (custom API connector → Groq `openai/gpt-oss-120b`; `lib/llm.mjs` accepts an ordered provider list and falls back if one fails) and **Exa** (official search connector → `web_search` / `read_page`). The Sprite only knows connector **ids** and a `sprite.internal` gateway URL — no API key ever enters the Sprite. |
 | Built during Hack-mas | Built on 26 December 2026. |
 | Share + submit | See [Submission](#submission). |
 
@@ -78,9 +82,11 @@ lib/store.mjs              JSON files on the Sprite disk (memory, reminders, inb
 lib/tick.mjs               reminder firing (run by server heartbeat + automation)
 scripts/briefing.mjs       morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local-only gateway emulator for development
+scripts/e2e.mjs            18-check end-to-end test against a live Sprite URL
 public/                    the cozy UI (index.html, style.css, app.js)
-deploy/01…04-*.sh          provisioning scripts used to create the Sprite and connectors
-demo/                      demo video + the screenshots used in this README
+deploy/01…04-*.sh          provisioning scripts used to create the Sprite, connectors, automations
+deploy/README.md           deploy notes + what ends up where
+demo/                      53s demo video + screenshots used in this README
 ```
 
 ## Running locally (no Sprite needed)
@@ -119,9 +125,17 @@ Everything is scripted in [`deploy/`](deploy/README.md):
 3. `deploy/03-push-and-serve.sh` — copies the app to `/home/sprite/cocoa`, writes `data/config.json` with the real connector ids, registers the `http` service (`node server.mjs`), waits for it to be ready.
 4. `deploy/04-automation.sh` — installs the morning briefing automation (`0 7 * * *`, `Asia/Jakarta`) plus a reminder tick fallback.
 
-## Submission
+## Hack-mas submission
 
-* Code: https://github.com/galuh1300d/hackmas-cocoa
-* Demo: https://cocoa-cambj.sprites.app (and the video in [`demo/`](demo/))
-* Description: "Cocoa is a cozy personal AI companion who lives on her own Fly.io Sprite: she remembers what matters to you, reminds you on time, searches the web through the Exa connector, and writes you a morning greeting via a Sprites automation — while her model and search keys never touch the Sprite, flowing only through Sprites connectors."
-* Posted on X with `@flydotio` tagged.
+Submitted through the official Hack-mas form (linked from the "How to submit" section of https://fly.io/hackmas):
+
+* **Agent:** Cocoa — a cozy personal agent who lives on a Fly.io Sprite
+* **What it does:** Cocoa is a cozy personal AI companion running on her own Fly.io Sprite: she remembers facts about you on the Sprite's disk, reminds you on time, searches the web through the Exa connector, and writes a 07:00 WIB morning briefing via a Sprites automation — while model and search keys stay in Fly and never touch the Sprite.
+* **Sprites connectors used:** `cocoa-llm` (custom API connector → Groq `openai/gpt-oss-120b`) and `cocoa-exa` (official Exa API-key connector → `web_search` / `read_page`).
+* **Code:** https://github.com/galuh1300d/hackmas-cocoa
+* **Demo:** https://cocoa-cambj.sprites.app — video: [`demo/cocoa-demo.mp4`](demo/cocoa-demo.mp4)
+* **Share post:** tagged [@flydotio](https://x.com/flydotio) on X.
+
+### Verified end to end
+
+`node scripts/e2e.mjs https://cocoa-cambj.sprites.app` runs 18 live checks against the Sprite: health + connector status, chat with tool calls (`remember`, `set_reminder`, Exa `web_search`), memory persistence, reminder firing into the inbox, morning briefing presence, and cleanup — 18 passed, 0 failed.
