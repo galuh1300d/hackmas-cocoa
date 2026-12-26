@@ -214,6 +214,7 @@ function renderChips(health) {
   if (llm) add(`🧠 ${llm.name}`, 'ok', `LLM lewat connector Sprites (${llm.connector})`);
   const states = { connected: ['ok', 'tersambung'], restricted: ['warn', 'diblokir policy'], 'not-found': ['bad', 'tidak cocok'], unverified: ['warn', 'belum terverifikasi'], unconfigured: ['bad', 'belum diatur'], unknown: ['warn', 'tidak diketahui'] };
   (health.connectors || []).forEach((c) => {
+    if (llm && c.key === llm.connector) return; // already shown as the LLM chip
     const [cls, word] = states[c.state] || states.unknown;
     add(`🔌 ${c.label} · ${word}`, cls, `Connector Sprites: ${c.id || '-'}`);
   });
