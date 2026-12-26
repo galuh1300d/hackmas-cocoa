@@ -4,6 +4,7 @@
 
 She remembers you (memory lives on the Sprite's own disk), reminds you of things (pings you in chat when the time comes — even if you closed the tab), searches the web when she needs fresh facts, and greets you every morning at 07:00 WIB with a handwritten "Pesan Pagi".
 
+**Code:** https://github.com/galuh1300d/hackmas-cocoa
 **Demo:** _to be filled after deploy_
 **Live:** _to be filled after deploy_
 
