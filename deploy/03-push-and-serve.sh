@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Step 3 — copy Cocoa into her Sprite, write her connector config (ids only, no
+# keys), and register the `http` service that serves her cozy UI.
+set -euo pipefail
+
+SPRITE="${SPRITE:-cocoa}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+STATE="$ROOT/deploy/.state"
+APP_DIR="/home/sprite/cocoa"
+: "${STATE}/connectors.json must exist — run 02-create-connectors.sh first"
+
+echo "→ checking Node.js inside '$SPRITE'…"
+NODE_PATH="$(fly sprites exec -s "$SPRITE" -- sh -lc 'command -v node || true' | tr -d '\r' | tail -n1)"
+if [ -z "$NODE_PATH" ]; then
+  echo "  node not found — installing Node.js 22 from NodeSource…"
+  fly sprites exec -s "$SPRITE" --timeout 10m -- sh -lc \
+    'curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs'
+  NODE_PATH="$(fly sprites exec -s "$SPRITE" -- sh -lc 'command -v node' | tr -d '\r' | tail -n1)"
+fi
+fly sprites exec -s "$SPRITE" -- sh -lc "node -v && mkdir -p $APP_DIR/data"
+
+echo "→ pushing Cocoa's files…"
+fly sprites file push -s "$SPRITE" -p "$ROOT/server.mjs" "$ROOT/package.json" "$ROOT/README.md" "$APP_DIR/"
+fly sprites file push -s "$SPRITE" -r -p "$ROOT/lib" "$ROOT/scripts" "$ROOT/public" "$APP_DIR/"
+
+echo "→ writing data/config.json (connector ids + model only, zero secrets)…"
+python3 - "$STATE/connectors.json" "$STATE/config.json" <<'PY'
+import json, sys
+conns = json.load(open(sys.argv[1]))
+llm, exa = conns["llm"], conns["exa"]
+cfg = {
+    "timezone": "Asia/Jakarta",
+    "connectors": {
+        "llm": {"id": llm["id"], "provider": llm.get("provider") or "custom_api", "label": "Groq gpt-oss-120b"},
+        "exa": {"id": exa["id"], "provider": exa.get("provider") or "exa", "label": "Exa search"},
+    },
+    "llm": [{"name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low"}],
+}
+json.dump(cfg, open(sys.argv[2], "w"), indent=2)
+print(open(sys.argv[2]).read())
+PY
+fly sprites file push -s "$SPRITE" -p "$STATE/config.json" "$APP_DIR/data/config.json"
+
+echo "→ registering the 'http' service (node server.mjs on :8080)…"
+fly sprites services register -s "$SPRITE" http --port 8080 --protocol http \
+  --cwd "$APP_DIR" --restart always --description "Cocoa — cozy personal agent UI + API" \
+  -- "$NODE_PATH" server.mjs
+
+echo "→ waiting for the service to be ready…"
+for i in $(seq 1 30); do
+  if fly sprites services status -s "$SPRITE" http --json 2>/dev/null | grep -q '"ready": *true'; then
+    echo "  ✓ service is ready"; break
+  fi
+  sleep 2
+done
+
+fly sprites info "$SPRITE" --json > "$STATE/info.json"
+python3 - "$STATE/info.json" <<'PY'
+import json, sys
+info = json.load(open(sys.argv[1]))
+print("✓ Cocoa's Sprite:", info.get("url") or (info.get("sprite") or {}).get("url") or json.dumps(info)[:400])
+PY

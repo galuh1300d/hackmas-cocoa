@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#b3222b" />
+    <title>☕ Cocoa — agen pribadimu di Sprite</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='50' font-size='50'%3E☕%3C/text%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div class="snow" aria-hidden="true"></div>
+
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mug" aria-hidden="true">☕</span>
+          <div>
+            <h1>Cocoa</h1>
+            <p class="tagline">teman AI pribadimu, tinggal di Sprite ☃️</p>
+          </div>
+        </div>
+        <div id="chips" class="chips" aria-live="polite"></div>
+      </header>
+
+      <main class="layout">
+        <section class="chat card" aria-label="Obrolan">
+          <div id="briefing" class="briefing hidden" aria-live="polite"></div>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="composer" class="composer" autocomplete="off">
+            <input
+              id="input"
+              type="text"
+              name="text"
+              placeholder="Tulis sesuatu untuk Cocoa…"
+              maxlength="2000"
+              aria-label="Pesan untuk Cocoa"
+            />
+            <button id="send" type="submit" aria-label="Kirim">Kirim ☕</button>
+          </form>
+          <div class="suggestions" id="suggestions">
+            <button type="button" data-say="Hai Cocoa, aku baru aja belajar bikin hot cocoa pakai kayu manis. Ingat ya!">🍫 Perkenalan</button>
+            <button type="button" data-say="Tolong ingatkan aku minum air putih 15 menit lagi">⏰ Pengingat</button>
+            <button type="button" data-say="Cari berita terbaru soal Fly.io Sprites hari ini">🔎 Cari web</button>
+            <button type="button" data-say="Apa aja yang kamu ingat tentang aku?">🧠 Ingatanku</button>
+          </div>
+        </section>
+
+        <aside class="side">
+          <section class="card panel">
+            <h2>🧠 Dinding Ingatan</h2>
+            <ul id="memory-list" class="list"></ul>
+            <form id="memory-form" class="mini-form">
+              <input id="memory-input" type="text" placeholder="Tambah fakta tentang aku…" maxlength="280" />
+              <button type="submit" aria-label="Simpan">＋</button>
+            </form>
+          </section>
+
+          <section class="card panel">
+            <h2>⏰ Pengingat</h2>
+            <ul id="reminder-list" class="list"></ul>
+            <form id="reminder-form" class="mini-form">
+              <input id="reminder-input" type="text" placeholder="Apa yang diingatkan?" maxlength="200" />
+              <input id="reminder-when" type="datetime-local" />
+              <button type="submit" aria-label="Pasang">＋</button>
+            </form>
+          </section>
+
+          <section class="card panel tiny">
+            <h2>☃️ Tentang Cocoa</h2>
+            <p>
+              Aku tinggal di Sprite Linux milikku sendiri di Fly.io — tidur saat sepi, bangun saat dipanggil.
+              Ingatanku tersimpan di disk Sprite. Untuk mencari di web dan memanggil model, aku lewat
+              <strong>Sprites connector</strong>; kuncinya tetap di Fly, tidak pernah menyentuh Sprite-ku.
+            </p>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="footer">
+        <span>☕ Dibuat untuk Hack-mas 2026 · Fly.io Sprites</span>
+      </footer>
+    </div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

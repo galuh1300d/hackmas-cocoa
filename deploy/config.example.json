@@ -1,0 +1,10 @@
+{
+  "timezone": "Asia/Jakarta",
+  "connectors": {
+    "llm": { "id": "conn_xxxx", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
+    "exa": { "id": "conn_yyyy", "provider": "exa", "label": "Exa search" }
+  },
+  "llm": [
+    { "name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low" }
+  ]
+}

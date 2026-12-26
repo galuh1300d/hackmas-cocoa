@@ -1,0 +1,11 @@
+# Runtime state on the Sprite (memory, reminders, briefing, connector ids)
+data/
+
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+
+# deploy state (connector ids, responses — kept local)
+deploy/.state/
