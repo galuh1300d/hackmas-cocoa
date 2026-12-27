@@ -2219,3 +2219,190 @@ test('limits: Box saves, listings and reads have their own quotas', () => {
   limiter.reset();
   assert.equal(limiter.tryTool('s1', 'box').ok, true);
 });
+
+/* ------------------------------- blender ------------------------------- */
+
+const blender = await import('../lib/blender/render.mjs');
+
+function fakeBlenderScript(name, sleepSec = 0) {
+  const file = path.join(TMP, name);
+  fs.writeFileSync(
+    file,
+    `#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$out" ] || exit 2
+mkdir -p "$out/frames"
+sleep ${sleepSec}
+printf 'fake-png' > "$out/frames/f_0001.png"
+printf 'fake-mp4-bytes' > "$out/cocoa.mp4"
+printf '{"ok":true,"frames":4,"fps":12,"width":432,"height":768,"samples":4,"renderSec":0.04,"totalSec":0.05,"secPerFrame":0.01,"blender":"4.5-fake"}' > "$out/report.json"
+exit 0
+`
+  );
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+async function waitFor(predicate, ms = 8000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (predicate()) return true;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return predicate();
+}
+
+test('blender: render settings clamp bad config and the tool is offered to the model', () => {
+  const d = blender.renderSettings({});
+  assert.deepEqual(d, { width: 432, height: 768, fps: 12, frames: 24, samples: 8, timeoutMs: 300000, keep: 8 });
+  const wild = blender.renderSettings({ blender: { width: 99999, height: 10, fps: 99, frames: 1000, samples: 0, timeoutSec: 1, keep: 99 } });
+  assert.equal(wild.width, 1080);
+  assert.equal(wild.height, 240);
+  assert.equal(wild.fps, 30);
+  assert.equal(wild.frames, 96);
+  assert.equal(wild.samples, 1);
+  assert.equal(wild.timeoutMs, 10000);
+  assert.equal(wild.keep, 40);
+  const tool = tools.TOOLS.find((t) => t.function.name === 'render_blender');
+  assert.ok(tool, 'render_blender is in TOOLS');
+  assert.deepEqual(tool.function.parameters.properties.camera.enum, ['normal', 'slow', 'fast']);
+  assert.match(tool.function.description, /Blender/);
+  assert.match(tool.function.description, /Cycles/);
+});
+
+test('blender: bin lookup honours COCOA_BLENDER and renderReady reflects it', () => {
+  const prev = process.env.COCOA_BLENDER;
+  const fake = fakeBlenderScript('blender-bin-probe.sh');
+  try {
+    process.env.COCOA_BLENDER = fake;
+    assert.equal(blender.blenderBin({}), fake);
+    assert.equal(blender.renderReady({}), true);
+    process.env.COCOA_BLENDER = path.join(TMP, 'no-such-blender');
+    // A missing override still falls back to real installs / PATH; never throws.
+    const fallback = blender.blenderBin({ blender: { bin: fake } });
+    assert.equal(fallback, fake, 'config.blender.bin is used when the env override is not executable');
+  } finally {
+    if (prev === undefined) delete process.env.COCOA_BLENDER;
+    else process.env.COCOA_BLENDER = prev;
+  }
+});
+
+test('limits: Blender renders have their own per-session and global quotas', () => {
+  const limiter = createLimiter(mergeLimits(DEFAULT_LIMITS, { tools: { renderSessionDayMax: 1, renderGlobalDayMax: 2 } }));
+  assert.equal(limiter.tryTool('s1', 'render').ok, true);
+  assert.equal(limiter.tryTool('s1', 'render').ok, false);
+  assert.equal(limiter.tryTool('s2', 'render').ok, true);
+  assert.equal(limiter.tryTool('s3', 'render').ok, false, 'global cap');
+  assert.equal(limiter.tryTool('s1', 'doc').ok, true, 'renders do not consume documents or searches');
+  assert.equal(limiter.tryTool('s1', 'search').ok, true);
+  limiter.reset();
+  assert.equal(limiter.tryTool('s1', 'render').ok, true);
+});
+
+test('blender: startRender runs Blender in the background, tracks its report, and serves the MP4 only to its job', async () => {
+  const cfgPath = path.join(TMP, 'config.json');
+  const prevCfg = fs.readFileSync(cfgPath, 'utf8');
+  const fake = fakeBlenderScript('fake-blender-ok.sh');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api' } },
+    llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }],
+    blender: { bin: fake, frames: 4, fps: 12, width: 432, height: 768, samples: 4, timeoutSec: 20 },
+  }));
+  try {
+    const cfg = (await import('../lib/config.mjs')).loadConfig();
+    assert.equal(blender.renderReady(cfg), true);
+    const sid = 'sess_render_test';
+    const started = blender.startRender(cfg, { sid, title: 'Cocoa di malam musim dingin', camera: 'slow', lang: 'id' });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    const r = started.render;
+    assert.match(r.id, /^r_[a-f0-9]{8}$/);
+    assert.equal(r.title, 'Cocoa di malam musim dingin');
+    assert.equal(r.camera, 'slow');
+    assert.equal(r.frames, 4);
+    assert.equal(r.width, 432);
+    assert.equal(r.engine, 'Cycles');
+
+    // While it runs a second job is refused (Blender uses every core).
+    const busy = blender.startRender(cfg, { sid: 'someone_else', title: 'Again', camera: 'normal' });
+    assert.equal(busy.ok, false);
+    assert.equal(busy.code, 'render_busy');
+
+    const done = await waitFor(() => blender.findRender(r.id) && blender.findRender(r.id).state === 'done');
+    assert.equal(done, true, 'the fake Blender finishes its job');
+    const job = blender.findRender(r.id);
+    assert.equal(job.sid, sid);
+    assert.equal(job.frame, 4);
+    assert.equal(job.bytes, fs.statSync(blender.renderPaths(r.id).mp4).size);
+    const pub = blender.publicRender(job);
+    assert.equal(pub.state, 'done');
+    assert.equal(pub.videoUrl, `/api/render/${r.id}.mp4`);
+    assert.equal(pub.posterUrl, `/api/render/${r.id}/poster.png`);
+    assert.equal(pub.seconds, 0.33);
+    assert.ok(fs.existsSync(blender.renderPaths(r.id).poster));
+
+    // A finished job is found again from disk, and a camera typo falls back to normal.
+    assert.equal(blender.findRender('r_zzzzzzzz'), null);
+    const second = blender.startRender(cfg, { sid, title: '  <b>Kamera</b>  aneh ', camera: 'zoom', lang: 'en' });
+    assert.equal(second.ok, true);
+    assert.equal(second.render.camera, 'normal');
+    assert.equal(second.render.title, 'bKamera/b aneh', 'angle brackets are stripped and spaces collapsed');
+    await waitFor(() => blender.findRender(second.render.id).state === 'done');
+  } finally {
+    blender.stopActiveRender();
+    await waitFor(() => true, 120);
+    fs.writeFileSync(cfgPath, prevCfg);
+  }
+});
+
+test('blender: a killed render leaves a failed job with a friendly code, and a missing Blender is a clear tool error', async () => {
+  const cfgPath = path.join(TMP, 'config.json');
+  const prevCfg = fs.readFileSync(cfgPath, 'utf8');
+  const slow = fakeBlenderScript('fake-blender-slow.sh', 30);
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api' } },
+    llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }],
+    blender: { bin: slow, frames: 4, fps: 12, timeoutSec: 10 },
+  }));
+  try {
+    const cfg = (await import('../lib/config.mjs')).loadConfig();
+    const started = blender.startRender(cfg, { sid: 'sess_timeout', title: 'Slow one', camera: 'normal' });
+    assert.equal(started.ok, true);
+    const id = started.render.id;
+    blender.stopActiveRender();
+    const failed = await waitFor(() => blender.findRender(id) && blender.findRender(id).state === 'failed');
+    assert.equal(failed, true, 'killing Blender leaves a failed job, not a forever-rendering one');
+    assert.equal(blender.findRender(id).code, 'render_failed');
+    assert.ok(blender.findRender(id).error, 'the failed job says why');
+
+    // No Blender at all → a clear, friendly tool error instead of a crash.
+    fs.writeFileSync(cfgPath, JSON.stringify({ connectors: { llm: { id: 'conn_test', provider: 'custom_api' } }, llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }] }));
+    const prev = process.env.COCOA_BLENDER;
+    process.env.COCOA_BLENDER = path.join(TMP, 'definitely-not-blender');
+    try {
+      const ctx = { sid: sessions.createGuest(L).id, lang: 'en', limiter: createLimiter(L) };
+      const res = await tools.runTool(ctx, 'render_blender', { title: 'No Blender' });
+      // On a machine with Blender installed the override falls back to it; then it must at least start.
+      if (res.ok) {
+        assert.equal(res.render.engine, 'Cycles');
+        blender.stopActiveRender();
+        await waitFor(() => true, 200);
+      } else {
+        assert.equal(res.code, 'no_blender');
+        assert.match(res.error, /Blender is not installed/);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.COCOA_BLENDER;
+      else process.env.COCOA_BLENDER = prev;
+    }
+  } finally {
+    blender.stopActiveRender();
+    await waitFor(() => true, 200);
+    fs.writeFileSync(cfgPath, prevCfg);
+  }
+});
