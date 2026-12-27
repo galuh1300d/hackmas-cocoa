@@ -96,6 +96,21 @@ Same Sprite, same URL, same `http` service and automations. Two scripts:
 
 **Rollback:** redeploy the Inside Out commit `c85ee9d` with step 3 using a `deploy/.state/connectors.json` that still has `llm` + `exa` (the old `03` script expects only those two keys), or simply edit the Sprite's `data/config.json` so that `llm` lists only `Groq gpt-oss-120b` and restart `http`. The `documents` table is ignored by older code and harmless; files stay on disk. The `cocoa-coarena` connector can be left in place or deleted from the Fly dashboard without affecting Groq/Exa.
 
+## Releasing the uploads revision (27 Dec 2026)
+
+Same Sprite, same URL, same three connectors, same `http` service and automations — **step 3 only** (no connector script needed).
+
+1. **Git:** fast-forward `main` to the release commit and push `main` (`galuh1300d/hackmas-cocoa`). Code (including the new `lib/extract.mjs`), README, refreshed `demo/` video + screenshots and the test-only fix `9c3ce6d` are part of it.
+2. **Push and restart:** `deploy/03-push-and-serve.sh` from the original checkout (the one holding `deploy/.state/`). It pushes `server.mjs`, `lib/` (including `extract.mjs`), `scripts/`, `public/`, `demo/`, `README.md`, and re-pushes the same `data/config.json` (Coarena first, Groq second, same connector ids and owner key) — the SQLite database is not touched, so existing memories, reminders, documents and sessions stay.
+   - **Result on the 27 Dec 2026 release (`850bf98`):** deploy exit 0, service ready; `/api/health` `process: "up"`, `startedAt: 2026-12-27T10:31:49.817Z`, three connectors `connected`.
+3. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — unchanged shape: `ok: true`, `process: "up"`, three connectors `connected`, `llm` Coarena first and Groq second.
+4. **Live API check:** `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app`. On the live Sprite the local-only payload inspections are skipped, so the expected line is `N passed, 0 failed, 12 skipped` (7 Inside Out payload checks + 2 document + 3 upload payload checks). Section 15 uploads real Word, Excel, PDF, Markdown and CSV files, downloads them back byte-identically, attaches one to a chat turn (the real model calls `read_document`, then `make_document`), checks cross-guest isolation and reset, then discards the files.
+   - **Result on the 27 Dec 2026 release (`850bf98` + test fix `9c3ce6d`):** `209 passed, 0 failed, 12 skipped`; `/api/health` after the run and a live upload smoke showed Coarena `34 attempts / 34 successes / 0 failures`, Groq `0 attempts`. The first live E2E run was `208 passed, 1 failed, 12 skipped`: the `read_document` reply check required the mock's verbatim sentence, but live Coarena paraphrased its answer while the tool call itself was correct — the test now accepts either (test-only commit `9c3ce6d`).
+   - **Live smoke:** upload `Notulen Rapat.docx` → `201` (3 477 B, 116 chars), one chat turn → `200` (13.8 s) with `read_document` + `make_document` (`ringkasan-notulen-rapat-kopi.pdf`, 1 717 B, `%PDF-`), both downloads `200` with attachment headers, `reset` → `200`.
+5. **Doc screenshot/QA:** refreshed screenshots (`demo/screenshot.jpg`, `knitted.jpg`, `reminder-fired.jpg`, `documents.jpg`, `uploads.jpg`, `mobile.jpg`) and the new 55.8 s video (`demo/cocoa-demo.mp4`, one take, docs + uploads) were captured locally against the mock gateway; the live E2E run is the production proof.
+
+**Rollback:** redeploy `7b2803d` (documents + Coarena, no uploads) with step 2 — the `documents` table and its `text`/`source` columns are additive and ignored by older code, so existing uploads simply stop being listed; nothing on disk is deleted. The Sprite's `data/config.json` needs no change.
+
 ## Checking it worked
 
 ```bash
