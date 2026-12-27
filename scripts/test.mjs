@@ -412,6 +412,75 @@ test('agent: a failing provider reports provider_down and leaves disk state unto
   assert.equal(sum.providers[0].failures, 1);
 });
 
+test('agent: a looping model keeps tools on the wrap-up call, repeats are not re-run, and a wrap-up hiccup does not fail the turn', async () => {
+  const http = await import('node:http');
+  const { runAgent } = await import('../lib/agent.mjs');
+  const { resetProviderStatus } = await import('../lib/status.mjs');
+  clearAll();
+  resetProviderStatus();
+  const sid = sessions.createGuest(L).id;
+  const cfgFile = path.join(TMP, 'config.json');
+  const goodConfig = fs.readFileSync(cfgFile, 'utf8');
+
+  const calls = [];
+  let mode = 'wrapup-tool';
+  let toolTurns = 0;
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw || '{}');
+    calls.push({ hasTools: (body.tools || []).length > 0, toolChoice: body.tool_choice ?? null, last: (body.messages || []).at(-1)?.role });
+    const reply = (status, obj) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    const toolCall = { id: `call_${calls.length}`, type: 'function', function: { name: 'remember', arguments: JSON.stringify({ fact: 'I like cinnamon in my cocoa', category: 'preference' }) } };
+    const last = (body.messages || []).at(-1) || {};
+    if (last.role === 'user') {
+      return reply(200, { choices: [{ message: { role: 'assistant', content: '', tool_calls: [toolCall] } }] });
+    }
+    if (last.role === 'tool') {
+      if (!(body.tools || []).length) {
+        // Exactly what the live Groq gateway answered when tools were dropped.
+        return reply(400, { error: { message: 'Tool choice is none, but model called a tool' } });
+      }
+      toolTurns++;
+      if (mode === 'wrapup-500' && toolTurns > 1) return reply(500, { error: { message: 'provider hiccup' } });
+      return reply(200, { choices: [{ message: { role: 'assistant', content: '', tool_calls: [toolCall] } }] });
+    }
+    return reply(400, { error: { message: 'unexpected' } });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/v1/gateway/custom_api/conn_test` } },
+    llm: [{ name: 'Looping Provider', connector: 'llm', model: 'test-model' }],
+  }));
+  try {
+    // 1. The model asks for the same remember call on every step, then again on the wrap-up.
+    const out = await runAgent({ sid, lang: 'en', userText: 'Remember I like cinnamon in my cocoa.' });
+    assert.equal(store.listMemory(sid).length, 1, 'the repeated remember ran exactly once');
+    assert.equal(out.toolEvents.length, 1, 'no duplicate tool execution was recorded');
+    assert.match(out.text, /Try again in a moment|Saved/);
+    assert.ok(calls.length >= 2, 'agent made more than one model call');
+    assert.ok(calls.every((c) => c.hasTools && c.toolChoice === 'auto'), 'every call, including the wrap-up, keeps the tools list');
+    const n = calls.length;
+
+    // 2. A provider that fails only on the wrap-up call still returns the successful tools.
+    const sid2 = sessions.createGuest(L).id;
+    mode = 'wrapup-500';
+    toolTurns = 0;
+    const out2 = await runAgent({ sid: sid2, lang: 'en', userText: 'Remember I like cinnamon in my cocoa.' });
+    assert.equal(store.listMemory(sid2).length, 1);
+    assert.equal(out2.toolEvents.length, 1);
+    assert.match(out2.text, /Try again in a moment/);
+    assert.ok(calls.length > n);
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.writeFileSync(cfgFile, goodConfig);
+  }
+});
+
 test('db: corrupt legacy JSON is left alone and migration can be retried', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cocoa-legacy-bad-'));
   fs.writeFileSync(path.join(dir, 'memory.json'), '{ not json');

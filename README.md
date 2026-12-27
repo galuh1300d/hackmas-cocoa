@@ -145,10 +145,10 @@ All local runs below were on 27 Dec 2026 against a throw-away data dir, a local 
 
 ```bash
 node --no-warnings --test scripts/test.mjs
-# tests 30 · pass 30 · fail 0
+# tests 31 · pass 31 · fail 0
 ```
 
-Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; and for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session.
+Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; and for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session.
 
 **2. API end-to-end tests** (`scripts/e2e.mjs` — HTTP against a running server, fresh random guest sessions per run, cleaned up in `finally`):
 
@@ -227,7 +227,7 @@ lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
-scripts/test.mjs              30 unit/storage tests (node:test)
+scripts/test.mjs              31 unit/storage tests (node:test)
 scripts/e2e.mjs               end-to-end API checks against a running server (110 checks with mock payload inspection)
 public/                       the living-sweater UI: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)

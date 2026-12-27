@@ -218,7 +218,16 @@ http
           connector: 'llm',
           messages: (body.messages || []).map((m) => ({ role: m.role, content: String(m.content || '') })),
           toolNames: (body.tools || []).map((t) => t.function && t.function.name).filter(Boolean),
+          hasTools: (body.tools || []).length > 0,
         });
+        // Groq gpt-oss-120b does this for real: a follow-up that drops the tool
+        // list after tool results gets HTTP 400 when the model still wants a
+        // tool ("Tool choice is none, but model called a tool"). Mirror it so
+        // the e2e run catches an agent loop that wraps up without tools.
+        const lastMsg = (body.messages || [])[body.messages.length - 1] || {};
+        if (lastMsg.role === 'tool' && !(body.tools || []).length) {
+          return send(res, 400, { error: { message: 'Tool choice is none, but model called a tool' } });
+        }
         return send(res, 200, {
           id: `mock-${Date.now()}`,
           choices: [{ index: 0, message: scriptCompletion(body), finish_reason: 'stop' }],

@@ -57,6 +57,12 @@ fly sprites services register -s "$SPRITE" http --port 8080 --protocol http \
   --cwd "$APP_DIR" --restart always --description "Cocoa — cozy personal agent UI + API" \
   -- "$NODE_PATH" server.mjs
 
+# Registering a service of the same name replaces its definition but leaves an
+# already-running process serving the OLD code. Restart it explicitly.
+echo "→ restarting 'http' so the newly pushed code is the code that runs…"
+fly sprites services restart -s "$SPRITE" http
+sleep 2
+
 echo "→ waiting for the service to be ready…"
 for i in $(seq 1 30); do
   if fly sprites services status -s "$SPRITE" http --json 2>/dev/null | grep -q '"ready": *true'; then
