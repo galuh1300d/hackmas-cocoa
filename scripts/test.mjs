@@ -37,7 +37,7 @@ const iso = (ms) => new Date(ms).toISOString();
 
 function clearAll() {
   const db = dbmod.getDb();
-  for (const t of ['memory', 'reminders', 'inbox', 'stitches', 'briefings']) db.exec(`DELETE FROM ${t}`);
+  for (const t of ['memory', 'reminders', 'inbox', 'stitches', 'briefings', 'documents']) db.exec(`DELETE FROM ${t}`);
   db.exec("DELETE FROM sessions WHERE kind = 'guest'");
 }
 
@@ -641,4 +641,396 @@ test('inside out: chat context version follows memory, reset and stays per sessi
   assert.notEqual(v6, v5);
   assert.equal(store.resetEpoch(a.id), '1');
   assert.notEqual(chatContextVersion(b), v6);
+});
+
+/* ------------------------------ documents ------------------------------ */
+
+const docs = await import('../lib/docs.mjs');
+const zlib = await import('node:zlib');
+
+/** Tiny ZIP reader for tests: central directory → entry name → inflated bytes, with CRC checks. */
+function unzip(buf) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  assert.ok(eocd >= 0, 'ZIP end-of-central-directory record present');
+  const count = buf.readUInt16LE(eocd + 10);
+  let ptr = buf.readUInt32LE(eocd + 16);
+  const out = {};
+  for (let i = 0; i < count; i++) {
+    assert.equal(buf.readUInt32LE(ptr), 0x02014b50, 'central directory header magic');
+    const method = buf.readUInt16LE(ptr + 10);
+    const crc = buf.readUInt32LE(ptr + 16);
+    const csize = buf.readUInt32LE(ptr + 20);
+    const usize = buf.readUInt32LE(ptr + 24);
+    const nlen = buf.readUInt16LE(ptr + 28);
+    const elen = buf.readUInt16LE(ptr + 30);
+    const clen = buf.readUInt16LE(ptr + 32);
+    const off = buf.readUInt32LE(ptr + 42);
+    const name = buf.subarray(ptr + 46, ptr + 46 + nlen).toString('utf8');
+    assert.equal(buf.readUInt32LE(off), 0x04034b50, `${name}: local header magic`);
+    const lnlen = buf.readUInt16LE(off + 26);
+    const lelen = buf.readUInt16LE(off + 28);
+    const start = off + 30 + lnlen + lelen;
+    const data = buf.subarray(start, start + csize);
+    const raw = method === 8 ? zlib.inflateRawSync(data) : Buffer.from(data);
+    assert.equal(raw.length, usize, `${name}: uncompressed size`);
+    assert.equal(zlib.crc32(raw) >>> 0, crc >>> 0, `${name}: CRC-32`);
+    out[name] = raw;
+    ptr += 46 + nlen + elen + clen;
+  }
+  return out;
+}
+
+/** Every bare ampersand in an XML string must start a valid entity. */
+function assertXmlEscaped(xml, label) {
+  assert.ok(!/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(xml), `${label}: bare ampersand escaped`);
+}
+
+test('docs: docx is a valid OOXML zip with title, headings, bullets and escaped text', () => {
+  const built = docs.createDocx({
+    title: 'Resep Cokelat Panas',
+    filename: 'resep-cokelat-panas',
+    content: '## Bahan\n- 2 sdm kakao\n- 250 ml susu\n\nPanaskan susu & aduk <pelan>.\n\n## Cara membuat\nSajikan hangat — enak!',
+    now: new Date('2026-12-27T08:00:00Z'),
+  });
+  assert.equal(built.format, 'docx');
+  assert.equal(built.title, 'Resep Cokelat Panas');
+  assert.equal(built.filename, 'resep-cokelat-panas.docx');
+  assert.equal(built.mime, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(built.bytes.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
+  const files = unzip(built.bytes);
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/_rels/document.xml.rels', 'word/styles.xml', 'word/numbering.xml', 'docProps/core.xml', 'docProps/app.xml']) {
+    assert.ok(files[name], `docx contains ${name}`);
+  }
+  const xml = files['word/document.xml'].toString('utf8');
+  assert.match(xml, /<w:pStyle w:val="Title"\/>.*Resep Cokelat Panas/);
+  assert.match(xml, /<w:pStyle w:val="Heading2"\/>.*Bahan/);
+  assert.match(xml, /<w:numPr>.*2 sdm kakao/);
+  assert.match(xml, /Panaskan susu &amp; aduk &lt;pelan&gt;\./);
+  assert.match(xml, /Sajikan hangat — enak!/);
+  assertXmlEscaped(xml, 'document.xml');
+  assertXmlEscaped(files['docProps/core.xml'].toString('utf8'), 'core.xml');
+  assert.match(files['docProps/core.xml'].toString('utf8'), /<dc:title>Resep Cokelat Panas<\/dc:title>/);
+  assert.equal(built.blocks, 6);
+});
+
+test('docs: xlsx writes inline strings and numbers — text starting with = is never a formula', () => {
+  const built = docs.createXlsx({
+    title: 'Belanja Mingguan',
+    sheet_name: 'Belanja [Mei]',
+    columns: ['Barang', 'Jumlah', 'Harga'],
+    rows: [
+      ['Susu', 2, 18000],
+      ['=HYPERLINK("http://evil.example","klik")', 1, 25000],
+      ['Aman & <bersih>', true, null],
+    ],
+    filename: 'belanja-mingguan',
+  });
+  assert.equal(built.format, 'xlsx');
+  assert.equal(built.filename, 'belanja-mingguan.xlsx');
+  assert.equal(built.rows, 4); // header + 3 data rows
+  assert.equal(built.columns, 3);
+  assert.equal(built.sheetName, 'Belanja Mei');
+  const files = unzip(built.bytes);
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/worksheets/sheet1.xml', 'xl/styles.xml', 'docProps/core.xml', 'docProps/app.xml']) {
+    assert.ok(files[name], `xlsx contains ${name}`);
+  }
+  const sheet = files['xl/worksheets/sheet1.xml'].toString('utf8');
+  assert.match(sheet, /<c r="A1" s="1" t="inlineStr"><is><t xml:space="preserve">Barang<\/t><\/is><\/c>/);
+  assert.match(sheet, /<c r="B2"><v>2<\/v><\/c>/);
+  assert.match(sheet, /<c r="A3" t="inlineStr"><is><t xml:space="preserve">=HYPERLINK\(&quot;http:\/\/evil\.example&quot;,&quot;klik&quot;\)<\/t><\/is><\/c>/);
+  assert.match(sheet, /<c r="A4" t="inlineStr"><is><t xml:space="preserve">Aman &amp; &lt;bersih&gt;<\/t><\/is><\/c>/);
+  assert.match(sheet, /<c r="B4" t="b"><v>1<\/v><\/c>/);
+  assert.ok(!/<f>|<f /.test(sheet), 'no spreadsheet formula elements are written');
+  assertXmlEscaped(sheet, 'sheet1.xml');
+  assert.match(files['xl/workbook.xml'].toString('utf8'), /<sheet name="Belanja Mei" sheetId="1" r:id="rId1"\/>/);
+});
+
+test('docs: pdf is a valid multi-page file whose xref table, pages and text check out', () => {
+  const paragraphs = [];
+  for (let i = 0; i < 70; i++) paragraphs.push(`Paragraf ${i + 1}: cokelat panas hangat untuk teman (${i + 1}) & keluarga.`);
+  const built = docs.createPdf({
+    title: 'Resep Cokelat Panas',
+    filename: 'resep-cokelat-panas',
+    content: paragraphs.join('\n\n'),
+    now: new Date('2026-12-27T08:00:00Z'),
+  });
+  assert.equal(built.format, 'pdf');
+  assert.equal(built.filename, 'resep-cokelat-panas.pdf');
+  assert.equal(built.mime, 'application/pdf');
+  assert.ok(built.pages >= 2, `expected multiple pages, got ${built.pages}`);
+  const buf = built.bytes;
+  const text = buf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4\n'), 'PDF header');
+  assert.ok(text.trimEnd().endsWith('%%EOF'), 'PDF EOF marker');
+  // startxref points at the xref table, whose offsets point at each object.
+  const sx = /startxref\n(\d+)\n%%EOF\s*$/.exec(text);
+  assert.ok(sx, 'startxref present');
+  const xrefStart = Number(sx[1]);
+  assert.equal(text.slice(xrefStart, xrefStart + 5), 'xref\n');
+  const xm = /^xref\n0 (\d+)\n([\s\S]*?)trailer\n/.exec(text.slice(xrefStart));
+  assert.ok(xm, 'xref table + trailer parse');
+  const total = Number(xm[1]);
+  const entries = xm[2].split('\n').slice(0, -1);
+  assert.equal(entries.length, total, 'xref entry count');
+  assert.equal(entries[0], '0000000000 65535 f ');
+  for (let i = 1; i < total; i++) {
+    const off = Number(entries[i].slice(0, 10));
+    assert.equal(text.slice(off, off + `${i} 0 obj`.length), `${i} 0 obj`, `object ${i} offset`);
+  }
+  assert.match(text.slice(xrefStart), /trailer\n<< \/Size \d+ \/Root 1 0 R \/Info 5 0 R >>/);
+  assert.equal((text.match(/\/Type \/Page(?!s)/g) || []).length, built.pages, 'page objects == pages reported');
+  assert.match(text, new RegExp(`/Count ${built.pages} >>`));
+  // Inflate every content stream: the title and body text must really be there,
+  // and PDF string metacharacters must be escaped.
+  const streamTexts = [];
+  let idx = 0;
+  for (;;) {
+    const marker = buf.indexOf('stream\n', idx, 'latin1');
+    if (marker === -1) break;
+    const end = buf.indexOf('\nendstream', marker, 'latin1');
+    assert.ok(end > marker, 'stream has endstream');
+    const head = buf.subarray(Math.max(0, marker - 80), marker).toString('latin1');
+    if (/FlateDecode/.test(head)) streamTexts.push(zlib.inflateSync(buf.subarray(marker + 7, end)).toString('latin1'));
+    idx = end + 10;
+  }
+  assert.equal(streamTexts.length, built.pages, 'one Flate content stream per page');
+  const all = streamTexts.join('\n');
+  assert.match(all, /Resep Cokelat Panas/);
+  assert.match(all, /Paragraf 1: cokelat panas hangat untuk teman \\\(1\\\) & keluarga\./);
+  assert.match(all, /1 \/ /);
+  assert.match(all, new RegExp(`${built.pages} / ${built.pages}`));
+});
+
+test('docs: filenames are safe ASCII basenames and always get the true extension', () => {
+  assert.equal(docs.sanitizeFilename('../../etc/passwd.docx', 'pdf', 'Judul'), 'passwd.pdf');
+  assert.equal(docs.sanitizeFilename('Laporan Keuangan 2026', 'xlsx', 'Judul'), 'Laporan-Keuangan-2026.xlsx');
+  assert.equal(docs.sanitizeFilename('surat-lamaran.pdf', 'docx', 'Surat'), 'surat-lamaran.docx');
+  assert.equal(docs.sanitizeFilename('ñ café — résumé', 'pdf', 'Judul'), 'n-cafe-resume.pdf');
+  assert.equal(docs.sanitizeFilename('', 'pdf', 'Resep Cokelat Hangat'), 'Resep-Cokelat-Hangat.pdf');
+  assert.equal(docs.sanitizeFilename(null, 'docx', '', new Date('2026-12-27T00:00:00Z')), 'cocoa-document-20261227.docx');
+  for (const name of [
+    docs.sanitizeFilename('.../../x y z', 'pdf', ''),
+    docs.sanitizeFilename('a'.repeat(200), 'xlsx', ''),
+  ]) {
+    assert.match(name, /^[A-Za-z0-9][A-Za-z0-9.-]*\.(docx|xlsx|pdf)$/);
+    assert.ok(name.length <= 75, 'filename bounded');
+    assert.ok(!name.includes('/') && !name.includes('\\') && !name.includes('..'));
+  }
+  assert.throws(() => docs.sanitizeFilename('x', 'exe', ''), (e) => e.code === 'bad_format');
+});
+
+test('docs: bad input is rejected with clear codes instead of corrupt files', () => {
+  const code = (fn, expected) => assert.throws(fn, (e) => e.code === expected);
+  code(() => docs.buildDocument('docx', { title: 'Kosong', content: '   ' }), 'content_required');
+  code(() => docs.buildDocument('pdf', { title: 'Kosong', content: '' }), 'content_required');
+  code(() => docs.buildDocument('exe', { title: 'x' }), 'bad_format');
+  code(() => docs.buildDocument('docx', { title: 'Panjang', content: 'a'.repeat(docs.LIMITS.maxTextChars + 1) }), 'content_too_long');
+  code(() => docs.buildDocument('xlsx', { title: 'Kosong', rows: [] }), 'rows_required');
+  code(() => docs.buildDocument('xlsx', { title: 'Baris', rows: ['bukan array'] }), 'row_invalid');
+  code(() => docs.buildDocument('xlsx', { title: 'Banyak', rows: Array.from({ length: docs.LIMITS.maxXlsxRows + 1 }, () => ['x']) }), 'rows_too_many');
+  code(() => docs.buildDocument('xlsx', { title: 'Lebar', rows: [Array.from({ length: docs.LIMITS.maxXlsxCols + 1 }, () => 'x')] }), 'cols_too_many');
+  code(() => docs.buildDocument('pdf', { title: 'Panjang', content: 'a\n\n'.repeat(2600) }), 'doc_too_long');
+  // Long cell text is clipped, not fatal; booleans/numbers stay typed.
+  const x = docs.buildDocument('xlsx', { title: 'Campur', rows: [['a'.repeat(1000), 3.5, false, null]] });
+  assert.equal(x.rows, 1);
+  assert.equal(x.columns, 4);
+});
+
+test('store: documents are per-session, metadata-only in listings, newest first, capped and wiped on reset', () => {
+  clearAll();
+  const a = sessions.createGuest(L).id;
+  const b = sessions.createGuest(L).id;
+  const first = store.addDocument(a, { kind: 'docx', title: 'Surat Lamaran', name: 'surat-lamaran.docx', mime: docs.DOC_FORMATS.docx.mime, bytes: Buffer.from('PK\x03\x04first') });
+  const second = store.addDocument(a, { kind: 'pdf', title: 'Catatan', name: 'catatan.pdf', mime: docs.DOC_FORMATS.pdf.mime, bytes: Buffer.from('%PDF-1.4 second') });
+  const listed = store.listDocuments(a);
+  assert.deepEqual(listed.map((d) => d.id), [second.id, first.id], 'newest first');
+  assert.equal(Object.hasOwn(listed[0], 'bytes'), false, 'listing never carries bytes');
+  assert.equal(listed[0].size, Buffer.from('%PDF-1.4 second').length);
+  assert.equal(store.listDocuments(b).length, 0, 'other session sees nothing');
+  const full = store.getDocument(a, second.id);
+  assert.equal(full.bytes.toString('utf8'), '%PDF-1.4 second');
+  assert.equal(store.getDocument(b, second.id), null, 'bytes are owner-only');
+  assert.equal(store.removeDocument(b, second.id), 0);
+  assert.throws(() => store.addDocument(a, { kind: 'exe', title: 'x', name: 'x.exe', mime: 'x', bytes: Buffer.from('x') }), (e) => e.code === 'bad_format');
+  assert.throws(() => store.addDocument(a, { kind: 'pdf', title: 'x', name: 'x.pdf', mime: 'application/pdf', bytes: Buffer.alloc(0) }), (e) => e.code === 'document_invalid');
+  assert.throws(() => store.addDocument(a, { kind: 'pdf', title: 'x', name: 'x.pdf', mime: 'application/pdf', bytes: Buffer.alloc(store.MAX_DOCUMENT_BYTES + 1) }), (e) => e.code === 'document_too_large');
+  // Newest MAX_DOCUMENTS kept; the oldest falls off.
+  for (let i = 0; i < store.MAX_DOCUMENTS + 2; i++) {
+    store.addDocument(a, { kind: 'pdf', title: `Doc ${i}`, name: `doc-${i}.pdf`, mime: 'application/pdf', bytes: Buffer.from(`%PDF ${i}`) });
+  }
+  const capped = store.listDocuments(a);
+  assert.equal(capped.length, store.MAX_DOCUMENTS);
+  assert.equal(capped.some((d) => d.id === first.id || d.id === second.id), false, 'oldest documents were trimmed');
+  assert.equal(store.removeDocument(a, capped[0].id), 1);
+  assert.equal(store.getDocument(a, capped[0].id), null);
+  store.resetSession(a);
+  assert.equal(store.listDocuments(a).length, 0, 'reset removes documents');
+  assert.equal(store.getDocument(a, capped[1].id), null);
+  assert.equal(store.listDocuments(b).length, 0);
+});
+
+test('tools: make_document builds a real file, stores it for that session only, and reports the download URL', async () => {
+  clearAll();
+  const { resetProviderStatus } = await import('../lib/status.mjs');
+  resetProviderStatus();
+  const sid = sessions.createGuest(L).id;
+  const other = sessions.createGuest(L).id;
+  const ctx = { sid, lang: 'en', limiter: createLimiter(L) };
+  const word = await tools.runTool(ctx, 'make_document', {
+    kind: 'Word',
+    title: 'Surat Lamaran Kerja',
+    filename: 'surat-lamaran.pdf',
+    content: '## Halo\nSaya ingin melamar sebagai barista.\n\n- Ramah\n- Tepat waktu',
+  });
+  assert.equal(word.ok, true, JSON.stringify(word));
+  assert.equal(word.document.kind, 'docx');
+  assert.equal(word.document.name, 'surat-lamaran.docx', 'extension always matches the real format');
+  assert.equal(word.document.mime, docs.DOC_FORMATS.docx.mime);
+  assert.equal(word.document.downloadUrl, `/api/documents/${word.document.id}`);
+  assert.match(word.summary, /Word/);
+  assert.equal(word.document.bytes, undefined, 'tool result carries metadata, not file bytes');
+  const saved = store.getDocument(sid, word.document.id);
+  assert.ok(saved && saved.bytes.length === word.document.size);
+  assert.equal(saved.bytes.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
+  assert.equal(store.getDocument(other, word.document.id), null, 'not visible to another session');
+  assert.equal(store.listDocuments(sid).length, 1);
+
+  // Excel with rows given as objects keyed by the column labels.
+  const sheet = await tools.runTool(ctx, 'make_document', {
+    kind: 'excel',
+    title: 'Nota Penjualan',
+    columns: ['Barang', 'Qty', 'Harga'],
+    rows: [
+      { Barang: 'Kopi arabika', Qty: 3, Harga: 555000 },
+      { Barang: 'Cookies', Qty: 2, Harga: 120000 },
+    ],
+  });
+  assert.equal(sheet.ok, true, JSON.stringify(sheet));
+  assert.equal(sheet.document.kind, 'xlsx');
+  assert.match(sheet.document.name, /^Nota-Penjualan\.xlsx$/);
+  assert.match(sheet.summary, /3 rows × 3 columns/);
+  const sheetXml = unzip(store.getDocument(sid, sheet.document.id).bytes)['xl/worksheets/sheet1.xml'].toString('utf8');
+  assert.match(sheetXml, /Kopi arabika/);
+  assert.match(sheetXml, /<c r="C2"><v>555000<\/v><\/c>/);
+
+  // PDF with long content spans pages.
+  const pdf = await tools.runTool(ctx, 'make_document', {
+    kind: 'pdf',
+    title: 'Laporan Singkat',
+    content: Array.from({ length: 60 }, (_, i) => `Baris laporan nomor ${i + 1} tentang cokelat hangat.`).join('\n\n'),
+  });
+  assert.equal(pdf.ok, true, JSON.stringify(pdf));
+  assert.equal(pdf.document.kind, 'pdf');
+  assert.ok(pdf.document.size > 1000);
+  const pdfBytes = store.getDocument(sid, pdf.document.id).bytes;
+  assert.ok(pdfBytes.subarray(0, 5).toString('latin1') === '%PDF-');
+  assert.match(pdf.summary, /page/);
+
+  // Failures are reported as tool errors, not exceptions, and store nothing.
+  const before = store.listDocuments(sid).length;
+  const empty = await tools.runTool(ctx, 'make_document', { kind: 'docx', title: 'Kosong', content: '' });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.code, 'content_required');
+  const badKind = await tools.runTool(ctx, 'make_document', { kind: 'exe', title: 'x' });
+  assert.equal(badKind.ok, false);
+  assert.equal(badKind.code, 'bad_format');
+  const noRows = await tools.runTool(ctx, 'make_document', { kind: 'xlsx', title: 'Kosong' });
+  assert.equal(noRows.ok, false);
+  assert.equal(noRows.code, 'rows_required');
+  // No documents were created by the failed attempts.
+  assert.equal(store.listDocuments(sid).length, before);
+});
+
+test('tools: make_document respects the per-session daily document quota', async () => {
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  const limiter = createLimiter(mergeLimits(DEFAULT_LIMITS, { tools: { docSessionDayMax: 1 } }));
+  const ctx = { sid, lang: 'id', limiter };
+  const first = await tools.runTool(ctx, 'make_document', { kind: 'pdf', title: 'Satu', content: 'Isi pertama.' });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const second = await tools.runTool(ctx, 'make_document', { kind: 'pdf', title: 'Dua', content: 'Isi kedua.' });
+  assert.equal(second.ok, false);
+  assert.equal(second.code, 'quota');
+  assert.match(second.error, /dokumen/i);
+  assert.equal(store.listDocuments(sid).length, 1);
+  // Search/read quotas are unaffected by doc quota and vice versa.
+  const read = await tools.runTool(ctx, 'read_page', { url: 'not a url' });
+  assert.notEqual(read.code, 'quota');
+});
+
+test('llm: providers are tried in config order — a Coarena error fails over to Groq; all down → provider_down', async () => {
+  const http = await import('node:http');
+  const { chatCompletion } = await import('../lib/llm.mjs');
+  const status = await import('../lib/status.mjs');
+  const seen = [];
+  let mode = 'coarena-down';
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    seen.push({ url: req.url, model: body.model, hasTools: Array.isArray(body.tools) && body.tools.length > 0, toolChoice: body.tool_choice });
+    res.setHeader('content-type', 'application/json');
+    if (req.url.startsWith('/coarena/') || mode === 'all-down') {
+      res.statusCode = 429;
+      return res.end(JSON.stringify({ error: { message: 'Rate limit reached for requests per minute' } }));
+    }
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'from groq' }, finish_reason: 'stop' }] }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const configFile = path.join(TMP, 'config.json');
+  const original = fs.readFileSync(configFile, 'utf8');
+  try {
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        connectors: {
+          coarena: { id: 'conn_coarena', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/coarena` },
+          llm: { id: 'conn_groq', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/groq` },
+        },
+        llm: [
+          { name: 'Coarena deepseek', connector: 'coarena', model: 'deepseek-v4-1-flash-1017' },
+          { name: 'Groq gpt', connector: 'llm', model: 'openai/gpt-oss-120b', reasoning: 'low' },
+        ],
+      })
+    );
+    status.resetProviderStatus();
+    const out = await chatCompletion({ messages: [{ role: 'user', content: 'hi' }], tools: [{ type: 'function', function: { name: 'x', parameters: {} } }] });
+    assert.equal(out.provider, 'Groq gpt');
+    assert.equal(out.message.content, 'from groq');
+    assert.deepEqual(seen.map((s) => s.url), ['/coarena/chat/completions', '/groq/chat/completions']);
+    assert.deepEqual(seen.map((s) => s.model), ['deepseek-v4-1-flash-1017', 'openai/gpt-oss-120b']);
+    assert.equal(seen[0].hasTools, true);
+    assert.equal(seen[0].toolChoice, 'auto');
+    const prov = Object.fromEntries(status.providerStatus().map((p) => [p.name, p]));
+    assert.equal(prov['Coarena deepseek'].attempts, 1);
+    assert.equal(prov['Coarena deepseek'].failures, 1);
+    assert.match(prov['Coarena deepseek'].lastError, /HTTP 429/);
+    assert.equal(prov['Groq gpt'].attempts, 1);
+    assert.equal(prov['Groq gpt'].successes, 1);
+    assert.equal(status.providerSummary().state, 'last_call_ok');
+
+    // Everything down: the error names both providers and is a 502 provider_down.
+    mode = 'all-down';
+    seen.length = 0;
+    await assert.rejects(
+      () => chatCompletion({ messages: [{ role: 'user', content: 'hi again' }] }),
+      (err) => err.code === 'provider_down' && err.status === 502 && /Coarena deepseek/.test(err.message) && /Groq gpt/.test(err.message) && /HTTP 429/.test(err.message)
+    );
+    assert.deepEqual(seen.map((s) => s.url), ['/coarena/chat/completions', '/groq/chat/completions']);
+    const after = Object.fromEntries(status.providerStatus().map((p) => [p.name, p]));
+    assert.equal(after['Coarena deepseek'].attempts, 2);
+    assert.equal(after['Groq gpt'].failures, 1);
+    assert.equal(status.providerSummary().state, 'last_call_failed');
+  } finally {
+    fs.writeFileSync(configFile, original);
+    status.resetProviderStatus();
+    await new Promise((r) => server.close(r));
+  }
 });

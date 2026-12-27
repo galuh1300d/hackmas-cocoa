@@ -182,6 +182,7 @@ function buildState(s) {
   }));
   const inbox = store.listInbox(s.id);
   const stitches = store.listStitches(s.id);
+  const documents = store.listDocuments(s.id).map((d) => ({ ...d, downloadUrl: `/api/documents/${d.id}` }));
   const real = s.kind === 'owner' ? store.getBriefing(s.id) : null;
   const briefing = real && isBriefingForToday(real, now) ? { ...real, real: true } : null;
   const sample = s.kind === 'owner' ? null : sampleBriefing(lang);
@@ -196,6 +197,7 @@ function buildState(s) {
     fired,
     inbox,
     stitches,
+    documents,
     briefing,
     sample,
   };
@@ -217,6 +219,13 @@ function publicToolEvents(events) {
     else if (e.name === 'set_reminder') safe.result = { ok: r.ok, reminder: r.reminder ? pick(r.reminder, ['id', 'text', 'when', 'at', 'demo']) : null, when_local: r.when_local, error: r.error };
     else if (e.name === 'web_search') safe.result = { ok: r.ok, query: r.query, results: (r.results || []).slice(0, 3).map((x) => pick(x, ['title', 'url', 'snippet'])), error: r.error, code: r.code };
     else if (e.name === 'read_page') safe.result = { ok: r.ok, url: r.url, title: r.title, error: r.error, code: r.code };
+    else if (e.name === 'make_document')
+      safe.result = {
+        ok: r.ok,
+        document: r.document ? pick(r.document, ['id', 'kind', 'title', 'name', 'mime', 'size', 'at', 'downloadUrl']) : null,
+        error: r.error,
+        code: r.code,
+      };
     else if (e.name === 'list_reminders') safe.result = { ok: r.ok, count: (r.reminders || []).length };
     else if (e.name === 'forget') safe.result = { ok: r.ok, removed: r.removed };
     else safe.result = { ok: r.ok, error: r.error };
@@ -420,6 +429,31 @@ async function route(req, res) {
       } finally {
         lease.release();
       }
+    }
+
+    /* --------------------------- documents ----------------------------- */
+    if ((method === 'GET' || method === 'HEAD') && p.startsWith('/api/documents/')) {
+      // Only the session that owns a document may download it. No new session
+      // is created for a stray download link.
+      const sid = parseCookies(req)[COOKIE];
+      const s = sid ? resumeSession(sid, cfg.limits) : null;
+      let id = '';
+      try {
+        id = decodeURIComponent(p.slice('/api/documents/'.length));
+      } catch {
+        id = '';
+      }
+      const doc = s && /^[a-z0-9_]+$/i.test(id) ? store.getDocument(s.id, id) : null;
+      if (!doc) return json(res, 404, { error: 'not found' });
+      const safeName = String(doc.name).replace(/["\r\n\\/]/g, '_');
+      res.writeHead(200, {
+        'content-type': doc.mime,
+        'content-length': doc.bytes.length,
+        'content-disposition': `attachment; filename="${safeName}"`,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      return res.end(method === 'HEAD' ? undefined : doc.bytes);
     }
 
     /* ----------------------------- memory ------------------------------ */

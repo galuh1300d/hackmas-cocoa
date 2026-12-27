@@ -452,6 +452,111 @@ async function main() {
   check('D’s reset does not touch guest F', (fStill.json?.memory || []).some((m) => m.id === fMem.json?.item?.id) && (fStill.json?.reminders || []).some((r) => r.id === fRem.json?.item?.id));
   await F.api('/api/reset', { method: 'POST', body: {} });
 
+  console.log('14. documents: Word, Excel and PDF files are built on the Sprite and only their owner can download them');
+  const G = makeClient();
+  const H = makeClient();
+  const g0 = await G.api('/api/state');
+  const h0 = await H.api('/api/state');
+  check('a fresh guest starts with no documents', Array.isArray(g0.json?.documents) && g0.json.documents.length === 0, JSON.stringify(g0.json?.documents));
+  check('state carries a documents list for every guest', Array.isArray(h0.json?.documents) && h0.json.documents.length === 0);
+  const rawGet = async (client, url, method = 'GET') => {
+    const res = await fetch(`${BASE}${url}`, { method, headers: client && client.cookie ? { cookie: client.cookie } : {}, redirect: 'manual' });
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, headers: res.headers, buf };
+  };
+  const DOC_TURNS = [
+    {
+      prompt: 'Please create a Word document (docx) with a short cover letter for a barista job. Use make_document.',
+      kind: 'docx',
+      ext: '.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      marker: 'word/document.xml',
+      label: 'Word',
+    },
+    {
+      prompt: 'Make an Excel spreadsheet table for weekly groceries with quantities and prices. Use make_document.',
+      kind: 'xlsx',
+      ext: '.xlsx',
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      marker: 'xl/worksheets/sheet1.xml',
+      label: 'Excel',
+    },
+    {
+      prompt: 'Create a PDF file with a short hot cocoa recipe. Use make_document.',
+      kind: 'pdf',
+      ext: '.pdf',
+      mime: 'application/pdf',
+      marker: '%PDF-1.4',
+      label: 'PDF',
+    },
+  ];
+  const made = [];
+  for (const spec of DOC_TURNS) {
+    await sleep(1700); // respect the per-session cooldown between turns
+    const turn = await G.api('/api/chat', { method: 'POST', body: { text: spec.prompt, history: [] } });
+    const events = turn.json?.toolEvents || [];
+    const ev = events.find((e) => e.name === 'make_document' && e.result?.ok);
+    const doc = ev?.result?.document;
+    const ok = turn.status === 200 && Boolean(doc) && doc.kind === spec.kind;
+    const detail = JSON.stringify({ status: turn.status, events: events.map((e) => [e.name, e.result?.ok, e.result?.code]), reply: (turn.json?.reply || '').slice(0, 100) });
+    check(`chat creates a real ${spec.label} file with make_document`, ok, detail);
+    if (!ok) {
+      skipped(`${spec.label} download checks (no document was created)`);
+      continue;
+    }
+    made.push(doc);
+    check(`${spec.label}: card metadata has id, title, size and the right extension`, /^d_[0-9a-f]{12}$/.test(doc.id || '') && (doc.title || '').length > 0 && new RegExp(`\\${spec.ext}$`, 'i').test(doc.name || '') && doc.size > 500 && doc.mime === spec.mime, JSON.stringify(doc));
+    check(`${spec.label}: the tool event carries the download URL`, doc.downloadUrl === `/api/documents/${doc.id}`, doc.downloadUrl || '');
+    const dl = await rawGet(G, `/api/documents/${doc.id}`);
+    check(`${spec.label}: owner download → 200 with the right content type`, dl.status === 200 && (dl.headers.get('content-type') || '') === spec.mime, `status=${dl.status} type=${dl.headers.get('content-type')}`);
+    const cd = dl.headers.get('content-disposition') || '';
+    check(`${spec.label}: served as an attachment with a safe filename`, /^attachment; filename="[A-Za-z0-9._-]+\.(docx|xlsx|pdf)"$/.test(cd) && cd.includes(doc.name), cd);
+    check(`${spec.label}: downloaded bytes match the card size and contain the real file structure`, dl.buf.length === doc.size && dl.buf.includes(Buffer.from(spec.marker)), `bytes=${dl.buf.length} size=${doc.size}`);
+    check(`${spec.label}: no-store and nosniff headers are set`, /no-store/.test(dl.headers.get('cache-control') || '') && dl.headers.get('x-content-type-options') === 'nosniff');
+    const head = await rawGet(G, `/api/documents/${doc.id}`, 'HEAD');
+    check(`${spec.label}: HEAD returns headers and an empty body`, head.status === 200 && Number(head.headers.get('content-length')) === doc.size && head.buf.length === 0, `status=${head.status} len=${head.headers.get('content-length')}`);
+    const other = await rawGet(H, `/api/documents/${doc.id}`);
+    check(`${spec.label}: another guest gets 404 for the same document`, other.status === 404, `got ${other.status}`);
+  }
+  if (made.length) {
+    const first = made[0];
+    const anon = await rawGet(null, `/api/documents/${first.id}`);
+    check('anonymous download without a session cookie → 404', anon.status === 404, `got ${anon.status}`);
+    const unknown = await rawGet(G, '/api/documents/d_000000000000');
+    check('unknown document id → 404', unknown.status === 404, `got ${unknown.status}`);
+    const traversal = await rawGet(G, '/api/documents/..%2F..%2Fetc%2Fpasswd');
+    check('path traversal in a document id → 404', traversal.status === 404, `got ${traversal.status}`);
+    const malformed = await rawGet(G, '/api/documents/%E0%A4%A');
+    check('malformed percent-encoding in a document id → 404 (not 500)', malformed.status === 404, `got ${malformed.status}`);
+    const gState = await G.api('/api/state');
+    const listed = gState.json?.documents || [];
+    check('state lists exactly the documents created, newest first', listed.length === made.length && listed.map((d) => d.id).join(',') === made.map((d) => d.id).reverse().join(','), listed.map((d) => d.kind).join(','));
+    check('state documents are metadata only (no bytes, no path)', listed.every((d) => !('bytes' in d) && !('path' in d) && d.downloadUrl === `/api/documents/${d.id}` && d.size > 500));
+    check('the other guest’s state still lists zero documents', ((await H.api('/api/state')).json?.documents || []).length === 0);
+    if (MOCK_ADMIN) {
+      const llmReqs = (await mockGet(0)).filter((r) => r.connector === 'llm');
+      const offered = llmReqs.filter((r) => (r.toolNames || []).includes('make_document') && r.hasTools === true);
+      check('payload: the make_document tool schema is offered on every document turn', offered.length >= made.length, `offered=${offered.length} made=${made.length}`);
+      const results = llmReqs.flatMap((r) => (r.messages || []).filter((m) => m.role === 'tool' && /"downloadUrl"/.test(m.content || '')));
+      check('payload: the tool result carries the download URL back to the model', results.length >= made.length && results.some((m) => /"document"/.test(m.content)), `tool results=${results.length}`);
+    } else {
+      skipped('payload: the make_document tool schema is offered (needs MOCK_ADMIN_URL)');
+      skipped('payload: the tool result carries the download URL (needs MOCK_ADMIN_URL)');
+    }
+    const gReset = await G.api('/api/reset', { method: 'POST', body: {} });
+    const gAfter = await G.api('/api/state');
+    check('reset clears the guest’s documents', gReset.status === 200 && (gAfter.json?.documents || []).length === 0, `count=${(gAfter.json?.documents || []).length}`);
+    const gone = await rawGet(G, `/api/documents/${first.id}`);
+    check('after reset the old download link is gone → 404', gone.status === 404, `got ${gone.status}`);
+    check('reset does not touch the other guest', ((await H.api('/api/state')).json?.documents || []).length === 0);
+  } else {
+    skipped('document isolation and reset checks (no documents were created on this run)');
+    if (!MOCK_ADMIN) {
+      skipped('payload: the make_document tool schema is offered (needs MOCK_ADMIN_URL)');
+      skipped('payload: the tool result carries the download URL (needs MOCK_ADMIN_URL)');
+    }
+  }
+
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);
 }
 

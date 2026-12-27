@@ -2,6 +2,8 @@
 
 **My AI has a loose thread.** Cocoa wears what she remembers on a gloriously ugly Christmas sweater. Turn the sweater inside out and the care label lists every saved fact, straight from the SQLite rows on her own [Fly.io Sprite](https://fly.io/sprites). Pull the pink thread to make her forget one thing — **the reminder she knitted beside it still rings.** *Forgot the cinnamon. Kept the promise.*
 
+**She writes real files too.** Ask for a letter, a report or a spreadsheet and Cocoa builds a genuine **Word (.docx)**, **Excel (.xlsx)** or **PDF (.pdf)** file on her Sprite — then hands you a Documents card to download it. No npm packages: the file builders live in [`lib/docs.mjs`](lib/docs.mjs).
+
 **Hack-mas 2026 entry for Fly.io** · built 26 December 2026 · revised 27 December 2026
 **Live demo:** https://cocoa-cambj.sprites.app
 **Code:** https://github.com/galuh1300d/hackmas-cocoa
@@ -23,6 +25,7 @@
 6. Wait for the bell. When the countdown reaches zero the page does not fake delivery: it waits for the Sprite's own heartbeat. Once the reminder is in this session's inbox the bell swings, **marshmallows** appear and the toast shows both times: *scheduled 14:48:14 · arrived 14:48:18*.
 7. Close the tab and come back (or reload): sweater, patches, the empty care label and the delivered inbox entry are restored from disk. Press **↻ Back to chat** to return outside.
 8. **Click any patch** on the outside for short evidence — when a memory was saved, when the reminder is due, when it arrived, the source domain of a search — never raw payloads. **Start over** wipes only your session, including the pulled-thread marker.
+9. **Ask for a document** — *“Make a Word document with a short cover letter for a barista job”*, *“Make an Excel spreadsheet for weekly groceries”*, *“Create a PDF with a hot cocoa recipe”*. Cocoa calls `make_document`; the file is generated on the Sprite, appears as a download card in the chat and in the **Documents from Cocoa** panel above the composer, survives a reload, and can be downloaded only from your own session. **Start over** deletes your documents.
 
 Prefer free chat? Type anything — “Remember my sister's birthday is 3 March”, “What's a good name for a cat?”, “Search for tonight's football schedule” — in English or Indonesian. Ask **“Forget my locker code”** and the `forget` tool pulls the same memory row the care label would.
 
@@ -50,12 +53,27 @@ Prefer free chat? Type anything — “Remember my sister's birthday is 3 March�
 
 If a provider call fails, Cocoa shows a generic error with **Try again** and a link to the recording — it does not retry side effects that already succeeded (a reminder is never doubly scheduled) and it does not fake streaming, tool success, wake-ups or push notifications.
 
+## Documents: real Word, Excel and PDF files from her Sprite
+
+Ask in plain language — *“make a Word CV”*, *“buatkan file Excel daftar belanja”*, *“PDF resep cokelat”* — and the model calls `make_document(kind, title, content | columns + rows)`. The file is built **on the Sprite** by `lib/docs.mjs` (zero npm dependencies) and stored in SQLite:
+
+| Kind | What `make_document` takes | What comes out |
+| --- | --- | --- |
+| `docx` (Word) | `title`, `content` (paragraphs, `## subheading`, `- bullets`) | OOXML package: styled headings, real bullet numbering, document properties |
+| `xlsx` (Excel) | `title`, `columns`, `rows` (text, numbers, booleans — never formulas) | OOXML workbook: header row, typed numeric cells, column widths, sheet name |
+| `pdf` | `title`, `content` (same light Markdown) | Hand-written PDF 1.4: A4 pages, Helvetica, wrapped text, bullets, page numbers, footer |
+
+* **Where the bytes live:** the `documents` table in `cocoa.db` (`sid`, `id`, `kind`, `title`, `name`, `mime`, `size`, `bytes`). Nothing is written to a shared folder and nothing is uploaded anywhere.
+* **Yours only:** `/api/state` lists **only this session's** documents (metadata + `downloadUrl`); `GET /api/documents/<id>` returns the bytes only when the request carries the owning session cookie — another guest, no cookie, an unknown id or a path-traversal attempt gets `404`. Responses carry the real content type, `Content-Disposition: attachment; filename="…"`, `cache-control: private, no-store` and `X-Content-Type-Options: nosniff`; `HEAD` returns headers only.
+* **In the UI:** a completed `make_document` call shows a download card right in the chat bubble and in the **Documents from Cocoa / Dokumen dari Cocoa** panel above the composer, newest first. Reload restores it from `/api/state`. **Start over** deletes your documents.
+* **Limits** (`lib/config.mjs → limits.tools`, `lib/store.mjs`, `lib/docs.mjs → LIMITS`): at most 20 documents/day per session and 80/day across all sessions; the newest 24 documents per session are kept, within 12 MB of stored bytes per session; one document is capped at 12 MB, 20 000 characters of text, 1000 × 40 spreadsheet cells and 80 PDF pages. Input is sanitised (XML-escaped, control characters stripped, cell text never written as a formula); errors come back to the model as a short message (`bad_format`, `content_required`, `rows_required`, `document_too_large`, …), never a stack trace.
+
 ## What makes Cocoa a Hack-mas agent
 
 | Hack-mas requirement | How Cocoa does it |
 | --- | --- |
-| Personal agent **running on a Sprite** | Zero-dependency Node server, agent loop, SQLite store, reminders, inside-out UI and morning ritual all run on one Fly.io Sprite. Nothing runs on the visitor's machine. |
-| **Uses at least one Sprites connector** | Two, both reachable only through the Sprites gateway: the **LLM** (custom API connector → Groq `openai/gpt-oss-120b`) and **Exa** (official connector → `web_search`, `read_page`). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **model and search API keys stay in Fly, off the Sprite**. |
+| Personal agent **running on a Sprite** | Zero-dependency Node server, agent loop, SQLite store, reminders, documents, inside-out UI and morning ritual all run on one Fly.io Sprite. Nothing runs on the visitor's machine. |
+| **Uses at least one Sprites connector** | Three, all reachable only through the Sprites gateway: **`cocoa-coarena`** (custom API connector → Coarena `deepseek-v4-1-flash-1017`, the **primary LLM** for chat and document writing), **`cocoa-llm`** (custom API connector → Groq `openai/gpt-oss-120b`, automatic fallback when Coarena is rate-limited or down) and **`cocoa-exa`** (official connector → `web_search`, `read_page`). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **model and search API keys stay in Fly, off the Sprite**. |
 | Built during Hack-mas | Built 26 December 2026; revised 27 December 2026 into **Cocoa — Inside Out** (same submitted entry, same live URL). |
 | Share + submit | See [Hack-mas submission](#hack-mas-submission). |
 
@@ -70,15 +88,19 @@ If a provider call fails, Cocoa shows a generic error with **Try again** and a l
                  │            ├─ lib/sessions.mjs one cookie = one guest / owner session   │
                  │            ├─ lib/limits.mjs   per-session + global quotas               │
                  │            ├─ lib/agent.mjs    prompt built from THIS session's rows    │
-                 │            ├─ lib/tools.mjs    remember / forget / reminder / search    │
+                 │            ├─ lib/tools.mjs    remember / forget / reminder / search /  │
+                 │            │                   make_document                              │
+                 │            ├─ lib/docs.mjs     zero-dependency DOCX / XLSX / PDF writer   │
                  │            ├─ lib/demo.mjs     one-click demo: finish only what is missing
                  │            ├─ lib/context.mjs  chat transcript version = facts + reset  │
                  │            ├─ lib/store.mjs    SQLite (node:sqlite): memory, reminders,  │
-                 │            │                   inbox, stitches, briefings, sessions        │
+                 │            │                   inbox, stitches, briefings, documents,   │
+                 │            │                   sessions                                   │
                  │            ├─ 15 s tick        fireDue() — atomic claim + inbox insert   │
                  │            │                                                            │
                  │            ▼  http://sprite.internal/v1/gateway/<provider>/<conn_id>/…  │
-                 │       Sprites gateway ── attaches stored credential ──▶ Groq  /  Exa     │
+                 │       Sprites gateway ── attaches stored credential ──▶ Coarena          │
+                 │                       (primary LLM)   Groq (fallback)   Exa (search)     │
                  │                                                                          │
                  │       Sprites automations (wake the sleeping Sprite):                    │
                  │         morning-briefing   0 7 * * * Asia/Jakarta → scripts/briefing.mjs │
@@ -90,26 +112,33 @@ If a provider call fails, Cocoa shows a generic error with **Try again** and a l
 
 | Connector | Type | What it forwards |
 | --- | --- | --- |
-| `llm` | Custom API connector | `POST /chat/completions` to an OpenAI-compatible provider (Groq `openai/gpt-oss-120b`). The `Authorization: Bearer …` header is added by the gateway inside Fly. |
-| `exa` | Official API-key connector | `POST /search`, `POST /contents` to Exa. |
+| `coarena` (`cocoa-coarena`) | Custom API connector | `POST /chat/completions` to **Coarena** (`https://coarena.ai/api/v1`, model `deepseek-v4-1-flash-1017`) — primary LLM for chat, tools and document writing. The `Authorization: Bearer …` header is added by the gateway inside Fly. |
+| `llm` (`cocoa-llm`) | Custom API connector | `POST /chat/completions` to Groq (`openai/gpt-oss-120b`) — automatic fallback, tried when Coarena returns an error or times out. |
+| `exa` (`cocoa-exa`) | Official API-key connector | `POST /search`, `POST /contents` to Exa. |
 
-`data/config.json` on the Sprite stores connector **ids**, the model name, an `ownerKey` (a random string that only gates the owner's private session) and optional limit overrides. It never stores a provider API key:
+`data/config.json` on the Sprite stores connector **ids**, the ordered `llm` provider list, an `ownerKey` (a random string that only gates the owner's private session) and optional limit overrides. It never stores a provider API key:
 
 ```json
 {
   "timezone": "Asia/Jakarta",
   "ownerKey": "…random hex, generated at deploy…",
   "connectors": {
+    "coarena": { "id": "conn_…", "provider": "custom_api", "label": "Coarena DeepSeek v4.1 Flash" },
     "llm": { "id": "conn_…", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
     "exa": { "id": "conn_…", "provider": "exa", "label": "Exa search" }
   },
-  "llm": [{ "name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low" }]
+  "llm": [
+    { "name": "Coarena deepseek-v4-1-flash-1017", "connector": "coarena", "model": "deepseek-v4-1-flash-1017" },
+    { "name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low" }
+  ]
 }
 ```
 
 An access policy on each connector allows only the `cocoa` Sprite (`allow_all: false`, `name_prefix: "cocoa"`, `allowed_endpoints` limited to `/chat/completions` + `/models` and `/search` + `/contents`).
 
-**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts and recent chat history go to the model provider (Groq) on each turn; search queries and the URLs passed to `read_page` go to Exa. Session ids, cookies, other visitors' data and the owner's briefing are never sent.
+**Why Coarena?** The free Coarena account lists 8 tool-capable models; a live probe through `POST /chat/completions` with a `tools` array found **`deepseek-v4-1-flash-1017`** (and `gpt-6-luna`) returning real `tool_calls`, so `deepseek-v4-1-flash-1017` is the primary model. Because the free tier is small (10 requests/min, a small daily budget), Groq `gpt-oss-120b` stays configured as the second provider in the same ordered list: if Coarena answers with an error the turn is retried on Groq, and `/api/health` shows both providers' attempt counters.
+
+**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history and any document title/body/table the model writes go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Session ids, cookies, other visitors' data and the owner's briefing are never sent.
 
 ---
 
@@ -118,11 +147,12 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 * **One visitor, one session.** On first request the server creates a random guest session (`g_<uuid>`) and sets it in an **HttpOnly, SameSite=Lax** cookie (also `Secure` on the public Sprite URL). Every read and write — state, chat, tools, inbox, pull (DELETE), reset — is scoped by that session id; the model never chooses the session id.
 * **Owner data is private.** The owner (the person who deployed Cocoa) enters once via `/?owner=<ownerKey>` (or `POST /api/owner`), which sets the owner cookie for 30 days. The 07:00 WIB briefing and the data imported from the pre-revision JSON files belong to the owner session only. Guests never see them. The owner row starts in Indonesian (the owner's language, matching the imported history) and has the same EN / ID toggle.
 * **Pulling a thread stays inside your session.** `DELETE /api/memory/<id>` only matches rows where `sid` is your session; another visitor's memory with the same id is untouched.
+* **Documents stay inside your session too.** Each document row carries `sid`; `/api/state` lists only your own files and `GET /api/documents/<id>` returns `404` for anyone else's id, a missing cookie or an unknown id. Guest data expiry and **Start over** delete the session's documents with it.
 * **Sample briefing is synthetic.** The briefing card shown to guests is clearly labelled “Sample morning briefing … not generated from your data”.
 * **Guest data expires** after 24 hours of inactivity; at most 500 guest sessions are kept (oldest idle pruned first). **Start over** wipes only the current session.
 * **Limits enforced in the server process** (`lib/limits.mjs`, defaults in `lib/config.mjs` → overridable in `data/config.json → limits`):
   * chat: 1 in-flight turn per session, 3 globally; 1.5 s cooldown per session; 8 turns / 10 min per session; 40 / day per session; 120 / hour and 400 / day across all sessions;
-  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally;
+  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally; `make_document` 20 / day per session and 80 / day globally (plus the storage caps above);
   * message size 2000 chars; request bodies capped (64 KB chat, 4 KB control calls).
   * When a cap is hit the visitor gets a friendly message in their language (`429` + `Retry-After` where applicable) — never a stack trace.
 * **No LLM runs for guests on a schedule.** The morning automation only writes the owner's briefing.
@@ -139,26 +169,26 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 
 ## Tests: what was actually run
 
-All local runs below were on 27 Dec 2026 against a throw-away data dir, a local server on `:8089` and the **scripted mock gateway** (`scripts/dev-mock-gateway.mjs`). The live-Sprite checks in section 4 were run against `https://cocoa-cambj.sprites.app` on 27 Dec 2026 after the Inside Out build was released (commands in [`deploy/README.md`](deploy/README.md#checking-it-worked)).
+All local runs below were on 27 Dec 2026 against a throw-away data dir, a local server on `:8089` and the **scripted mock gateway** (`scripts/dev-mock-gateway.mjs`), except the real-provider smoke tests (section 4) which used the real Coarena and Exa APIs through the same server. The live-Sprite checks in section 5 were run against `https://cocoa-cambj.sprites.app` on 27 Dec 2026 after the Inside Out build was released (commands in [`deploy/README.md`](deploy/README.md#checking-it-worked)).
 
 **1. Unit + storage tests** (`node:test`, no network):
 
 ```bash
 node --no-warnings --test scripts/test.mjs
-# tests 31 · pass 31 · fail 0
+# tests 40 · pass 40 · fail 0
 ```
 
-Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; and for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session.
+Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session; and for **documents + providers**: the ordered provider list is tried in config order — a Coarena HTTP 429 fails over to Groq with the same messages and tools, both providers' attempt/failure counts show up in the health summary, and when both are down the error is `provider_down` naming both providers; real DOCX / XLSX / PDF bytes (ZIP local headers + XML parts, `%PDF-1.4` + xref + `%%EOF`), light-Markdown parsing, spreadsheet cell typing (numbers vs text vs booleans), XML-escaping of hostile text, filename sanitising, size/format validation errors, `make_document` through the tool dispatcher storing a row, per-session document isolation, the newest-24 retention and byte cap, document deletion on reset, and the document quota counter.
 
 **2. API end-to-end tests** (`scripts/e2e.mjs` — HTTP against a running server, fresh random guest sessions per run, cleaned up in `finally`):
 
 ```bash
 # local server + script-mode mock gateway + today's briefing + owner key
 COCOA_OWNER_KEY=… MOCK_ADMIN_URL=http://127.0.0.1:9999 node scripts/e2e.mjs http://127.0.0.1:8089
-# 110 passed, 0 failed, 0 skipped   (Cleanup: reset 5 guest session(s) created by this run)
+# 151 passed, 0 failed, 0 skipped   (Cleanup: reset 7 guest session(s) created by this run)
 ```
 
-What the first 11 sections prove: `/api/health` reports the process up and **both connectors connected**; the UI is served; a fresh guest gets an **English** session with an isolated `cocoa_sid=g_…` cookie and an empty sweater; direct-write validation; **two guests never see each other**; one real chat turn calls `remember`, `web_search` (Exa) and `set_reminder`; a second concurrent turn in the same session is rejected with a friendly 429; the reminder is matched **by the id created in this run** and appears in the inbox **exactly once, not before its due time**; inbox ack; the guest sees no owner briefing; with `COCOA_OWNER_KEY`, `POST /api/owner` enters the owner session and today's (WIB) briefing is present; reset wipes only that session.
+What the first 11 sections prove: `/api/health` reports the process up and **every configured connector connected**; the UI is served; a fresh guest gets an **English** session with an isolated `cocoa_sid=g_…` cookie and an empty sweater; direct-write validation; **two guests never see each other**; one real chat turn calls `remember`, `web_search` (Exa) and `set_reminder`; a second concurrent turn in the same session is rejected with a friendly 429; the reminder is matched **by the id created in this run** and appears in the inbox **exactly once, not before its due time**; inbox ack; the guest sees no owner briefing; with `COCOA_OWNER_KEY`, `POST /api/owner` enters the owner session and today's (WIB) briefing is present; reset wipes only that session.
 
 Sections 12–13 are **Inside Out**, and they inspect what the gateway actually received:
 
@@ -171,15 +201,31 @@ Sections 12–13 are **Inside Out**, and they inspect what the gateway actually 
 * replaying the Knit prompt from a stale tab does not re-create the memory and says the pulled thread stays out;
 * **close the tab**: the 15 s heartbeat delivers the bell to the inbox exactly once, not early, with the text “⏰ Reminder: Stir your cocoa”; **reopen with the same cookie**: same session, still zero memories, the same inbox entry, the reminder recorded as fired (not re-scheduled), the fired stitch stays, the demo state still says pulled + delivered; a new turn from the reopened tab never mentions the pulled fact; D's reset clears memory, bells, inbox and the pulled-thread marker without touching guest F.
 
+Section 14 is **documents** (runs in every mode, mock or live):
+
+* a guest asks for a Word file, then an Excel spreadsheet, then a PDF; each turn calls `make_document` and the response's `toolEvents` carry the document id, kind, title, sanitised filename, MIME type, size and `downloadUrl`;
+* `/api/state` lists **exactly** the documents created, newest first, with metadata only (no bytes, no path); another guest's state lists zero documents;
+* the owner downloads each file with the session cookie → `200`, correct content type (`…wordprocessingml.document`, `…spreadsheetml.sheet`, `application/pdf`), `Content-Disposition: attachment; filename="….docx|xlsx|pdf"`, `cache-control: private, no-store`, `X-Content-Type-Options: nosniff`; downloaded bytes equal the card's size and start with the real file signature (`PK\x03\x04` for docx/xlsx, `%PDF-` … `%%EOF` for the PDF); `HEAD` returns the headers with an empty body;
+* the same URL from another guest, without a cookie, with an unknown id, with path traversal (`../`) or with malformed percent-encoding → `404` (never `500`);
+* reset deletes that guest's documents and the old download link stops working, without touching the other guest.
+
 **3. Real browser checks** (headless Chromium over CDP, against the local server + mock gateway — not against production):
 
 * Desktop 1280×900 and mobile 390×844: clicked **Knit my first reminder**, saw the countdown; turned the sweater inside out with **↻ Turn inside out**, cancelled a drag (nothing removed), dragged the pink ball to the arrow → **“One thread gone. Bell intact.”**, the concept line **“Forgot the cinnamon. Kept the promise.”**, `00 MEMORY · 1 PENDING`, the empty care label, the marshmallow/bell state after a real wait, **and reloaded to see the sweater restored without the memory and the delivered inbox entry**; opened the star patch evidence; pulled a personal (non-demo) memory via **Pull to forget** with the confirm dialog; switched EN → ID.
 * Mobile: touch-dragged the spool, used the button pull, checked no horizontal overflow (`scrollWidth === innerWidth`) and translated labels.
 * **57 checks passed, 0 failed; browser console: 0 errors / 0 exceptions** on both viewports.
+* **Documents UI (17 checks, 0 failed, 0 console errors):** desktop 1280×900 and mobile 390×844 — a fresh guest sees the documents panel hidden; after a chat turn a download card appears in the chat bubble and in the **Documents from Cocoa** panel with title, kind, filename, size and a Download call-to-action; fetching the card's link returns the real docx/xlsx bytes; a second document lists newest first; a **reload** restores the same cards from `/api/state`; **Start over** hides the panel and clears the cards; on mobile the card fits the viewport with no horizontal overflow (`scrollWidth === innerWidth`); switching to Indonesian re-renders the panel as **Dokumen dari Cocoa** with translated kind and **Unduh**.
 * Screenshots: [`demo/screenshot.jpg`](demo/screenshot.jpg) (inside, after Knit), [`demo/knitted.jpg`](demo/knitted.jpg) (outside, after Knit), [`demo/reminder-fired.jpg`](demo/reminder-fired.jpg) (after the pull and the bell), [`demo/mobile.jpg`](demo/mobile.jpg) (390×844, inside).
 * The 44.3 s video was recorded from the same real UI: one continuous take via `Page.startScreencast` at 12 fps, 459 frames, **no cuts** — the 20-second wait is real time and labelled in the caption — then title/outro cards and caption bands were composited with ImageMagick and encoded with ffmpeg (`-crf 21`, `+faststart`). See [demo/STORYBOARD.md](demo/STORYBOARD.md).
 
-**4. Live Sprite checks** — `https://cocoa-cambj.sprites.app`, 27 Dec 2026, after releasing commit `d0ea273` (the `http` service was restarted: `/api/health` reports `process: "up"`, `startedAt: 2026-12-27T08:25:05.832Z`):
+**4. Real-provider smoke tests — Coarena `deepseek-v4-1-flash-1017` + real Exa** (27 Dec 2026, local Cocoa server + proxy-mode mock gateway forwarding to `https://coarena.ai/api/v1` with the real key; the same request shape the Sprites gateway sends):
+
+* **Model probe:** `GET /models` listed 8 models, all with `tools: true`. Three were probed with a live `POST /chat/completions` tool-calling test: **`deepseek-v4-1-flash-1017`** (≈1.0 s; `tool_choice: auto` → `finish: tool_calls` with a real call, correct follow-up, `required` honoured, `none` answered without a call) and **`gpt-6-luna`** (≈0.7 s; same results) passed; `gpt-6-1-terra` hit the free-tier limit of 10 requests/minute before it could be evaluated. `deepseek-v4-1-flash-1017` is the configured primary; Groq stays as fallback.
+* **Documents in one turn:** the Indonesian prompt *“Buatkan tiga dokumen sekaligus … (1) dokumen Word … (2) file Excel … (3) file PDF …”* → one turn, **3 `make_document` calls** (`surat-lamaran-barista.docx` 3 885 B, `daftar-belanja-mingguan.xlsx` 3 674 B, `resep-cokelat-hangat.pdf` 1 958 B), a warm Indonesian summary listing all three filenames, and every download returned `200` with bytes matching the card size. All three files were opened in macOS Quick Look: the Word letter renders as a formatted letter, the Excel sheet as a styled table with a numeric total, the PDF as an A4 recipe with headings, bullets, page footer. Log: `/tmp/cocoa-real-doc-test1.log`.
+* **Inside Out through Coarena:** the exact Knit prompt → `200` in **3.3 s**, tools `remember` + `set_reminder` (cinnamon saved, reminder “Stir your cocoa” ≈20 s ahead), warm reply with the WIB time; the recipe prompt → `200`, `web_search` + `read_page` through **live Exa**, real sources cited; a free chat turn → `200`, `remember` (favourite cake) plus a friendly answer. Log: `/tmp/cocoa-real-agent-test1.log`.
+* **Live gateway payload-inspection checks were not repeated here** — this was a local proxy run, not the Sprite gateway.
+
+**5. Live Sprite checks** — `https://cocoa-cambj.sprites.app`, 27 Dec 2026, after releasing commit `d0ea273` (the `http` service was restarted: `/api/health` reports `process: "up"`, `startedAt: 2026-12-27T08:25:05.832Z`):
 
 ```bash
 COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app
@@ -190,7 +236,7 @@ COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app
 * The 7 skipped checks are the mock-gateway payload inspections (no `MOCK_ADMIN_URL` on the Sprite); everything else ran against the real Sprite, real Groq and real Exa: free chat called `remember`, `web_search` (live Exa) and `set_reminder`; Knit through the agent loop saved the cinnamon memory and the 20-second bell; the 15 s heartbeat delivered the bell to the inbox exactly once; pulling the memory left the bell intact; a turn from the reopened tab still never mentioned the pulled fact; the owner key entered the owner session and today's (WIB) briefing was present.
 * **Bug found on the first live run and fixed (`d0ea273`):** with commit `fc9b1be`, the free-chat turn failed at the agent's final wrap-up with `HTTP 400: Tool choice is none, but model called a tool`. The wrap-up call dropped the tool list after tool results, but Groq `gpt-oss-120b` still emitted a tool call, so the whole turn returned `provider_down`. `lib/agent.mjs` now keeps the tools list on the wrap-up call, does not re-run an identical repeated tool call within a turn, leaves a pure-repeat loop, and treats a wrap-up provider error as a fallback message instead of failing a turn whose tools already succeeded. `scripts/dev-mock-gateway.mjs` now mimics that Groq 400 after tool results, and a new unit test covers the loop/wrap-up provider.
 
-**Not covered / known gaps:** no automated test drives a real mobile Safari/Firefox. The mock gateway scripts the model's tool calls, so the live Groq tool-calling path is exercised by the live E2E run against the Sprite (96 passed on 27 Dec 2026); gateway payload inspection remains local-only.
+**Not covered / known gaps:** no automated test drives a real mobile Safari/Firefox. The mock gateway scripts the model's tool calls, so real-provider tool calling is exercised by the real-provider smoke tests (section 4, Coarena + Exa through a local proxy) and by the live E2E run against the Sprite (section 5); gateway payload inspection remains local-only. The Coarena free tier is small (10 requests/min, a small daily budget), which is why the second provider slot is a Groq fallback rather than removed.
 
 > Note: `scripts/e2e.mjs` creates guest sessions and reminders (and, with the key, enters the owner session) — run it against production only intentionally; every guest session it makes is reset in `finally`.
 
@@ -201,10 +247,14 @@ cat > data/config.json <<'EOF'
 {
   "timezone": "Asia/Jakarta",
   "connectors": {
+    "coarena": { "id": "conn_mock_llm", "provider": "custom_api", "label": "Mock Coarena" },
     "llm": { "id": "conn_mock_llm", "provider": "custom_api", "label": "Mock Groq" },
     "exa": { "id": "conn_mock_exa", "provider": "exa", "label": "Mock Exa" }
   },
-  "llm": [{ "name": "Mock Groq", "connector": "llm", "model": "mock-model" }]
+  "llm": [
+    { "name": "Mock Coarena", "connector": "coarena", "model": "mock-model" },
+    { "name": "Mock Groq", "connector": "llm", "model": "mock-model" }
+  ]
 }
 EOF
 # terminal 1 — scripted mock gateway (deterministic, no API keys)
@@ -214,7 +264,7 @@ SPRITES_GATEWAY=http://127.0.0.1:9999/v1/gateway PORT=8089 node server.mjs
 # open http://localhost:8089
 ```
 
-Started without `MOCK_MODE=script`, the same gateway proxies to the real providers using `MOCK_LLM_BASE` / `MOCK_LLM_KEY` / `MOCK_EXA_KEY` from the environment; `MOCK_FAIL_LLM=1` / `MOCK_FAIL_EXA=1` make it fail on purpose for the error-path checks. Other scripts: `npm test` (unit), `npm run e2e`, `npm run tick`, `node scripts/briefing.mjs`.
+Started without `MOCK_MODE=script`, the same gateway proxies to **one** real OpenAI-compatible upstream using `MOCK_LLM_BASE` / `MOCK_LLM_KEY` (for Coarena: `MOCK_LLM_BASE=https://coarena.ai/api/v1`, `MOCK_LLM_KEY=$COARENA_API_KEY`) and to Exa using `MOCK_EXA_KEY`; `MOCK_FAIL_LLM=1` / `MOCK_FAIL_EXA=1` make it fail on purpose for the error-path checks. Other scripts: `npm test` (unit), `npm run e2e`, `npm run tick`, `node scripts/briefing.mjs`.
 
 ## Repo map
 
@@ -223,39 +273,40 @@ server.mjs                    zero-dependency HTTP server: static UI, /api/*, 15
 lib/config.mjs                env + data/config.json loader, default limits
 lib/i18n.mjs                  English + Indonesian strings, WIB date/time formatting, demo prompts
 lib/db.mjs                    node:sqlite schema, WAL, one-time legacy JSON import
-lib/store.mjs                 sessions/memory/reminders/inbox/stitches/briefings; atomic fireDue(); pull
+lib/store.mjs                 sessions/memory/reminders/inbox/stitches/briefings/documents; atomic fireDue(); pull
+lib/docs.mjs                  zero-dependency DOCX / XLSX / PDF file builders + input sanitiser
 lib/demo.mjs                  one-click demo: complete only the missing piece, never re-knit a pull
 lib/context.mjs               chat context version (facts + reset generation)
 lib/sessions.mjs              guest cookie sessions + owner key
 lib/limits.mjs                per-session + global quotas, chat concurrency/cooldown
 lib/status.mjs                last provider call outcome for /api/health
 lib/agent.mjs                 system prompt from this session's rows, tool loop, morning briefing
-lib/tools.mjs                 tool schemas + dispatcher (remember, forget, reminder, Exa)
-lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover
+lib/tools.mjs                 tool schemas + dispatcher (remember, forget, reminder, Exa, make_document)
+lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq)
 lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
-scripts/test.mjs              31 unit/storage tests (node:test)
-scripts/e2e.mjs               end-to-end API checks against a running server (110 checks with mock payload inspection)
-public/                       the living-sweater UI: index.html, style.css, app.js, inside-out.js
+scripts/test.mjs              40 unit/storage tests (node:test)
+scripts/e2e.mjs               end-to-end API checks against a running server (151 checks with mock payload inspection)
+public/                       the living-sweater UI + documents panel: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)
 deploy/README.md              deploy notes, upgrade from v1, rollback
 demo/                         44.3 s demo video (one take), screenshots, storyboard
 ```
 
-**HTTP API:** `GET /api/health` (process, gateway, connector, provider-call status) · `GET /api/state` (this session's sweater, care label counts, demo state, context version) · `POST /api/chat` · `POST /api/lang` · `POST /api/memory` · `DELETE /api/memory/<id>` (pull a thread) · `POST /api/reminders` · `DELETE /api/reminders/<id>` · `POST /api/inbox/ack` · `POST /api/reset` · `POST /api/owner` · `GET /media/<file>`.
+**HTTP API:** `GET /api/health` (process, gateway, connector, provider-call status) · `GET /api/state` (this session's sweater, care label counts, demo state, context version, documents) · `POST /api/chat` · `POST /api/lang` · `POST /api/memory` · `DELETE /api/memory/<id>` (pull a thread) · `POST /api/reminders` · `DELETE /api/reminders/<id>` · `POST /api/inbox/ack` · `GET /api/documents/<id>` (owner session only; `HEAD` supported) · `POST /api/reset` · `POST /api/owner` · `GET /media/<file>`.
 
 ## Deploying to a Sprite
 
 Everything is scripted in [`deploy/`](deploy/README.md):
 
 1. `deploy/01-create-sprite.sh` — creates the `cocoa` Sprite and makes its URL public.
-2. `deploy/02-create-connectors.sh` — creates the `llm` custom API connector + the Exa connector, restricted to the `cocoa` Sprite.
-3. `deploy/03-push-and-serve.sh` — copies app files (including `demo/` for `/media/*`), writes `data/config.json` (connector ids, model, owner key), registers the `http` service (`node server.mjs`).
+2. `deploy/02-create-connectors.sh` — creates the three connectors restricted to the `cocoa` Sprite: `cocoa-coarena` (custom API → Coarena, primary LLM), `cocoa-llm` (custom API → Groq, fallback) and `cocoa-exa` (API-key → Exa). The script is idempotent: connectors that already exist are reused.
+3. `deploy/03-push-and-serve.sh` — copies app files (including `demo/` for `/media/*`), writes `data/config.json` (connector ids, ordered model list, owner key — keeping the previous owner key and limits), registers the `http` service (`node server.mjs`) and restarts it.
 4. `deploy/04-automation.sh` — installs `morning-briefing` (`0 7 * * *`, `Asia/Jakarta`) and `reminder-heartbeat` (`*/5 * * * *`).
 
-The 27 Dec Inside Out revision goes on top of the live Sprite with step 3 only: the existing `data/config.json` (connector ids, owner key), the SQLite database and the `deploy/04-automation.sh` schedulers stay as they are. Details, checks and rollback in [`deploy/README.md`](deploy/README.md).
+The 27 Dec Inside Out revision went on top of the live Sprite with step 3 only: the existing `data/config.json` (connector ids, owner key), the SQLite database and the `deploy/04-automation.sh` schedulers stayed as they are. The later **documents + Coarena** revision uses steps 2 and 3: step 2 adds the `cocoa-coarena` connector without touching the existing two, step 3 pushes the new code and writes the two-provider `llm` list (Coarena primary, Groq fallback); the database schema gains a `documents` table on start. Details, checks and rollback in [`deploy/README.md`](deploy/README.md).
 
 ## Hack-mas submission
 
@@ -263,8 +314,8 @@ Submitted through the official Hack-mas form on **26 December 2026, 22:47 WIB** 
 
 * **Agent:** Cocoa — Inside Out (submitted as Cocoa — The Sweater That Remembers You)
 * **Tagline:** *My AI has a loose thread.* — *Forgot the cinnamon. Kept the promise.*
-* **What it does:** a cozy personal agent on her own Fly.io Sprite who remembers facts on her disk and wears them on a living Christmas sweater; turned inside out, the sweater's care label is the memory store, and pulling a thread makes her forget one fact while the reminder still rings. She searches the web through the Exa connector and writes a 07:00 WIB morning briefing for her owner via a Sprites automation — while model and search keys stay in Fly.
-* **Sprites connectors used:** `cocoa-llm` (custom API connector → Groq `openai/gpt-oss-120b`) and `cocoa-exa` (official Exa API-key connector → `web_search` / `read_page`).
+* **What it does:** a cozy personal agent on her own Fly.io Sprite who remembers facts on her disk and wears them on a living Christmas sweater; turned inside out, the sweater's care label is the memory store, and pulling a thread makes her forget one fact while the reminder still rings. She searches the web through the Exa connector, writes a 07:00 WIB morning briefing for her owner via a Sprites automation, and builds real **Word, Excel and PDF** files on her Sprite for the visitor to download — while model and search keys stay in Fly.
+* **Sprites connectors used (current build):** `cocoa-coarena` (custom API connector → Coarena `deepseek-v4-1-flash-1017`, primary LLM), `cocoa-llm` (custom API connector → Groq `openai/gpt-oss-120b`, fallback) and `cocoa-exa` (official Exa API-key connector → `web_search` / `read_page`). The 26 December submission used `cocoa-llm` + `cocoa-exa`; `cocoa-coarena` was added to the same live Sprite on 27 December.
 * **Code:** https://github.com/galuh1300d/hackmas-cocoa
 * **Demo:** https://cocoa-cambj.sprites.app — video: [`demo/cocoa-demo.mp4`](demo/cocoa-demo.mp4)
 * **Share post:** https://x.com/galuh1300d/status/2136850619835277635 (tagged [@flydotio](https://x.com/flydotio) on X)

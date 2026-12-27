@@ -90,6 +90,13 @@ function scriptCompletion(body) {
           parts.push(id ? 'Pencariannya tidak menemukan hasil yang berguna.' : "The search didn't turn up anything useful.");
         }
       }
+      if (r.document && r.ok) {
+        parts.push(
+          id
+            ? `Sudah kubuatkan file ${r.document.name} (${r.document.title}). Klik kartu Dokumen di bawah untuk mengunduhnya.`
+            : `Done — I made ${r.document.name} (${r.document.title}). Click the Documents card to download it.`
+        );
+      }
       if (r.ok === false && r.error) parts.push(String(r.error));
     }
     return { role: 'assistant', content: parts.join(' ') || (id ? 'Selesai!' : 'All done!') };
@@ -109,7 +116,12 @@ function scriptCompletion(body) {
 
   const calls = [];
   const isRecipe = /recipe|resep/.test(lower);
-  const wantsSearch = isRecipe || /web_search|search|berita|news|fly\.io|look up|cari tahu|carikan/.test(lower);
+  // Document requests (scripted): a real make_document call in the requested format.
+  const wantsDoc =
+    toolNames.has('make_document') &&
+    /\b(document|dokumen|word|docx|excel|xlsx|spreadsheet|pdf|file|berkas|surat|laporan|report)\b|tabel|table/.test(lower) &&
+    !/what do you remember|apa aja yang kamu ingat|apa yang kamu ingat/.test(lower);
+  const wantsSearch = !wantsDoc && (isRecipe || /web_search|search|berita|news|fly\.io|look up|cari tahu|carikan/.test(lower));
   const wantsReminder = /remind|ingatkan|pengingat|reminder/.test(lower);
   const secondsMatch = lower.match(/(\d+)\s*(seconds?|detik)/);
   const minutesMatch = lower.match(/(\d+)\s*(minutes?|menit)/);
@@ -134,6 +146,40 @@ function scriptCompletion(body) {
   if (wantsSearch && toolNames.has('web_search')) {
     const q = isRecipe ? (id ? 'resep cokelat panas' : 'hot cocoa recipe') : text.slice(0, 120);
     calls.push(toolCall('web_search', { query: q, num_results: 3 }));
+  }
+  if (wantsDoc) {
+    const isXlsx = /excel|xlsx|spreadsheet|belanja|grocery|budget|anggaran|tabel|table/.test(lower) && !/\bpdf\b|\bword\b|docx/.test(lower);
+    const isPdf = /\bpdf\b/.test(lower) && !isXlsx;
+    if (isXlsx) {
+      calls.push(
+        toolCall('make_document', {
+          kind: 'xlsx',
+          title: id ? 'Belanja Mingguan' : 'Weekly Groceries',
+          sheet_name: id ? 'Belanja' : 'Groceries',
+          columns: id ? ['Barang', 'Jumlah', 'Harga'] : ['Item', 'Qty', 'Price'],
+          rows: id
+            ? [['Susu', 2, 18000], ['Kakao', 1, 25000], ['Kayu manis', 1, 12000], ['Total', 4, 55000]]
+            : [['Milk', 2, 3], ['Cocoa', 1, 5], ['Cinnamon', 1, 2], ['Total', 4, 10]],
+        })
+      );
+    } else {
+      const content = id
+        ? '## Bahan\n- 2 sdm bubuk kakao\n- 250 ml susu\n- 1 sdt gula\n\n## Cara membuat\nPanaskan susu, aduk kakao dan gula. Tambahkan kayu manis — hangat & enak!\n\nSelamat menikmati.'
+        : '## Ingredients\n- 2 tbsp cocoa powder\n- 250 ml milk\n- 1 tsp sugar\n\n## Method\nWarm the milk, whisk in cocoa and sugar. Add a pinch of cinnamon — warm & cozy!\n\nEnjoy.';
+      const args = isPdf
+        ? {
+            kind: 'pdf',
+            title: isRecipe ? (id ? 'Resep Cokelat Panas' : 'Hot Cocoa Recipe') : id ? 'Catatan Cocoa' : 'Cocoa Notes',
+            filename: isRecipe ? (id ? 'resep-cokelat-panas' : 'hot-cocoa-recipe') : 'cocoa-notes',
+            content,
+          }
+        : {
+            kind: 'docx',
+            title: isRecipe ? (id ? 'Resep Cokelat Panas' : 'Hot Cocoa Recipe') : id ? 'Catatan Cocoa' : 'Cocoa Notes',
+            content,
+          };
+      calls.push(toolCall('make_document', args));
+    }
   }
   if (calls.length) return { role: 'assistant', content: '', tool_calls: calls };
 

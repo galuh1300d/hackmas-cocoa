@@ -27,7 +27,7 @@ echo "→ writing data/config.json (connector ids + model + owner key; API keys 
 python3 - "$STATE/connectors.json" "$STATE/config.json" <<'PY'
 import json, os, secrets, sys
 conns = json.load(open(sys.argv[1]))
-llm, exa = conns["llm"], conns["exa"]
+llm, coarena, exa = conns["llm"], conns["coarena"], conns["exa"]
 prev = {}
 try:
     prev = json.load(open(sys.argv[2]))
@@ -40,13 +40,21 @@ cfg = {
     "timezone": "Asia/Jakarta",
     "ownerKey": owner_key,
     "connectors": {
+        "coarena": {"id": coarena["id"], "provider": coarena.get("provider") or "custom_api", "label": "Coarena DeepSeek v4.1 Flash"},
         "llm": {"id": llm["id"], "provider": llm.get("provider") or "custom_api", "label": "Groq gpt-oss-120b"},
         "exa": {"id": exa["id"], "provider": exa.get("provider") or "exa", "label": "Exa search"},
     },
-    "llm": [{"name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low"}],
+    # Primary: Coarena (free tier: 10 rpm, small daily budget) — used for chat
+    # and document writing. Fallback: Groq gpt-oss-120b when Coarena is rate
+    # limited or down. Keys stay in Fly; only connector ids live here.
+    "llm": [
+        {"name": "Coarena deepseek-v4-1-flash-1017", "connector": "coarena", "model": os.environ.get("COCOA_COARENA_MODEL", "deepseek-v4-1-flash-1017")},
+        {"name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low"},
+    ],
 }
 if isinstance(prev.get("limits"), dict):
     cfg["limits"] = prev["limits"]
+# Keep the owner key/limits but always refresh connector ids from connectors.json.
 json.dump(cfg, open(sys.argv[2], "w"), indent=2)
 print("  config written; owner key:", "kept from previous config" if prev.get("ownerKey") else "newly generated — open https://<sprite-url>/?owner=<ownerKey> once to enter the owner session")
 PY

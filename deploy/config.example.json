@@ -2,10 +2,12 @@
   "timezone": "Asia/Jakarta",
   "ownerKey": "generate-a-long-random-string-for-the-owner-only-session",
   "connectors": {
+    "coarena": { "id": "conn_zzzz", "provider": "custom_api", "label": "Coarena DeepSeek v4.1 Flash" },
     "llm": { "id": "conn_xxxx", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
     "exa": { "id": "conn_yyyy", "provider": "exa", "label": "Exa search" }
   },
   "llm": [
+    { "name": "Coarena deepseek-v4-1-flash-1017", "connector": "coarena", "model": "deepseek-v4-1-flash-1017" },
     { "name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low" }
   ]
 }

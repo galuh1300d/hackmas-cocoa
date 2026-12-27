@@ -77,6 +77,16 @@ const T = {
     chipForget: '🧽 forgot',
     chipForgetFail: '🧽 nothing forgotten',
     chipList: (n) => `⏰ ${n} reminder${n === 1 ? '' : 's'}`,
+    chipDocWord: '📝 Word document',
+    chipDocExcel: '📊 Excel spreadsheet',
+    chipDocPdf: '📄 PDF document',
+    chipDocFail: '📄 document not made',
+    docsTitle: 'Documents from Cocoa',
+    docsNote: 'Real Word, Excel and PDF files made on her Sprite — yours until you start over.',
+    docKindWord: 'Word document',
+    docKindExcel: 'Excel spreadsheet',
+    docKindPdf: 'PDF document',
+    docDownload: 'Download',
     foundViaExa: 'Found via Exa',
     popMemory: '🧠 Cinnamon stick — a memory',
     popReminder: '⏰ Bell — a reminder',
@@ -171,6 +181,16 @@ const T = {
     chipForget: '🧽 dilupakan',
     chipForgetFail: '🧽 tidak ada yang dilupakan',
     chipList: (n) => `⏰ ${n} pengingat`,
+    chipDocWord: '📝 dokumen Word',
+    chipDocExcel: '📊 spreadsheet Excel',
+    chipDocPdf: '📄 dokumen PDF',
+    chipDocFail: '📄 dokumen gagal dibuat',
+    docsTitle: 'Dokumen dari Cocoa',
+    docsNote: 'File Word, Excel, dan PDF asli yang dibuat di Sprite-nya — milikmu sampai kamu mulai ulang.',
+    docKindWord: 'Dokumen Word',
+    docKindExcel: 'Spreadsheet Excel',
+    docKindPdf: 'Dokumen PDF',
+    docDownload: 'Unduh',
     foundViaExa: 'Ditemukan lewat Exa',
     popMemory: '🧠 Kayu manis — sebuah ingatan',
     popReminder: '⏰ Lonceng — sebuah pengingat',
@@ -350,6 +370,7 @@ function applyTexts({ silent = false } = {}) {
   renderSweater({ silent });
   renderBriefing();
   renderDelivered();
+  renderDocuments();
   if (popKind) fillPopover(popKind);
   tickCountdown();
 }
@@ -407,6 +428,7 @@ function applyState(st, { initial = false, away = false } = {}) {
   firstSweaterRender = false;
   renderBriefing();
   renderDelivered();
+  renderDocuments();
   tickCountdown();
 
   if (initial && (st.stitches || []).length && !$('messages').children.length) {
@@ -716,6 +738,80 @@ function renderDelivered() {
   }
 }
 
+/* ------------------------------- documents ------------------------------- */
+
+function docIcon(kind) {
+  return kind === 'docx' ? '📝' : kind === 'xlsx' ? '📊' : '📄';
+}
+
+function docKindText(kind) {
+  if (kind === 'docx') return t('docKindWord');
+  if (kind === 'xlsx') return t('docKindExcel');
+  return t('docKindPdf');
+}
+
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** A downloadable file card. Only same-origin ids from the session's own state are linked. */
+function docCard(doc) {
+  const id = doc && typeof doc.id === 'string' ? doc.id : '';
+  if (!/^[a-z0-9_]+$/i.test(id)) return null;
+  const a = document.createElement('a');
+  a.className = 'doc-card';
+  a.href = `/api/documents/${id}`;
+  a.setAttribute('download', String(doc.name || 'document'));
+  const icon = document.createElement('span');
+  icon.className = 'doc-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = docIcon(doc.kind);
+  const main = document.createElement('span');
+  main.className = 'doc-main';
+  const title = document.createElement('strong');
+  title.className = 'doc-title';
+  title.textContent = doc.title || doc.name || 'Document';
+  const meta = document.createElement('span');
+  meta.className = 'doc-meta';
+  meta.textContent = `${docKindText(doc.kind)} · ${doc.name || ''} · ${formatBytes(doc.size)}`;
+  main.append(title, meta);
+  const dl = document.createElement('span');
+  dl.className = 'doc-dl';
+  dl.textContent = `⬇ ${t('docDownload')}`;
+  a.append(icon, main, dl);
+  return a;
+}
+
+function renderDocuments() {
+  const box = $('documents');
+  if (!box) return;
+  const docs = S && Array.isArray(S.documents) ? S.documents : [];
+  if (!docs.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren();
+  const h = document.createElement('h3');
+  h.className = 'docs-title';
+  h.id = 'docs-title';
+  h.textContent = t('docsTitle');
+  const note = document.createElement('p');
+  note.className = 'docs-note';
+  note.textContent = t('docsNote');
+  const list = document.createElement('div');
+  list.className = 'docs-list';
+  for (const d of docs) {
+    const c = docCard(d);
+    if (c) list.appendChild(c);
+  }
+  box.append(h, note, list);
+}
+
 /* -------------------------------- opening -------------------------------- */
 
 function renderOpening() {
@@ -791,6 +887,13 @@ function pushCocoa(text, toolEvents, meta = {}) {
       if (chip) chips.appendChild(chip);
     }
     if (chips.children.length) el.appendChild(chips);
+  }
+
+  // Documents made in this turn: a real download card right in the bubble.
+  for (const ev of toolEvents || []) {
+    if (ev.name !== 'make_document' || ev.ok === false || !ev.result || !ev.result.document) continue;
+    const card = docCard(ev.result.document);
+    if (card) el.appendChild(card);
   }
 
   const searchEv = (toolEvents || []).find(
@@ -882,6 +985,13 @@ function chipFor(ev) {
     fail = !r.ok;
   } else if (ev.name === 'list_reminders') {
     label = t('chipList', r.count || 0);
+  } else if (ev.name === 'make_document') {
+    if (r.ok && r.document) {
+      label = r.document.kind === 'xlsx' ? t('chipDocExcel') : r.document.kind === 'docx' ? t('chipDocWord') : t('chipDocPdf');
+    } else {
+      label = t('chipDocFail');
+      fail = true;
+    }
   } else {
     return null;
   }

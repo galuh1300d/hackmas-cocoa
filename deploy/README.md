@@ -6,17 +6,20 @@ Run them from the repo root after `fly auth login` (or `fly auth signup`), with
 
 ```bash
 deploy/01-create-sprite.sh         # create sprite "cocoa", make URL public
-deploy/02-create-connectors.sh     # create cocoa-llm + cocoa-exa connectors, restricted to "cocoa"
-deploy/03-push-and-serve.sh        # push files, write data/config.json, register http service
+deploy/02-create-connectors.sh     # create cocoa-coarena + cocoa-llm + cocoa-exa connectors, restricted to "cocoa" (idempotent)
+deploy/03-push-and-serve.sh        # push files, write data/config.json, register + restart http service
 deploy/04-automation.sh            # morning briefing 07:00 WIB + reminder heartbeat
 ```
 
 Environment:
 
 * `SPRITE` — sprite name (default `cocoa`).
-* `GROQ_API_KEY`, `EXA_API_KEY` — read from the environment, or from
-  `../coarena-chat/.env.local` if present. They are sent only to the Sprites
-  connector API and are never written into the Sprite.
+* `COARENA_API_KEY`, `GROQ_API_KEY`, `EXA_API_KEY` — read from the environment,
+  or from `../coarena-chat/.env.local` if present. They are sent only to the
+  Sprites connector API and are never written into the Sprite.
+* `COARENA_BASE_URL` / `COCOA_COARENA_BASE` — Coarena OpenAI-compatible base
+  (default `https://coarena.ai/api/v1`); `COCOA_COARENA_MODEL` — model for the
+  primary provider (default `deepseek-v4-1-flash-1017`).
 * `ENV_FILE` — an alternative env file to load the keys from.
 * `COCOA_OWNER_KEY` — optional. If unset, `03-push-and-serve.sh` generates a
   random owner key the first time and keeps it in `deploy/.state/config.json`
@@ -27,9 +30,9 @@ What ends up where:
 
 | Where | What |
 | --- | --- |
-| Fly organization connectors | The API keys (encrypted), two connectors: `cocoa-llm` (custom API → Groq) and `cocoa-exa` (Exa). Access policy: `allow_all: false`, `name_prefix: cocoa`, endpoints limited to `/chat/completions` + `/models` and `/search` + `/contents`. |
-| Sprite `/home/sprite/cocoa/data/config.json` | Connector **ids**, model name, `ownerKey` and optional `limits` overrides. No provider API key ever lives here. |
-| Sprite `/home/sprite/cocoa/data/cocoa.db` | SQLite database (Node's built-in `node:sqlite`): sessions, memories, reminders, inbox, sweater stitches, briefings. Created on first start. |
+| Fly organization connectors | The API keys (encrypted), three connectors: `cocoa-coarena` (custom API → Coarena, primary LLM), `cocoa-llm` (custom API → Groq, fallback) and `cocoa-exa` (Exa). Access policy: `allow_all: false`, `name_prefix: cocoa`, endpoints limited to `/chat/completions` + `/models` and `/search` + `/contents`. `02-create-connectors.sh` reuses any connector that already exists instead of creating a duplicate. |
+| Sprite `/home/sprite/cocoa/data/config.json` | Connector **ids**, the ordered `llm` provider list (Coarena primary, Groq fallback), `ownerKey` and optional `limits` overrides. No provider API key ever lives here. |
+| Sprite `/home/sprite/cocoa/data/cocoa.db` | SQLite database (Node's built-in `node:sqlite`): sessions, memories, reminders, inbox, sweater stitches, briefings, **documents** (generated Word/Excel/PDF files). Created on first start; new tables are added to an existing database without touching old rows. |
 | Sprite `/home/sprite/cocoa/data/*.json` | v1 files (`memory.json`, `reminders.json`, `inbox.json`, `briefing.json`). Left untouched and imported once into the owner's session on first start of v2. |
 | Sprite service `http` | `node server.mjs` on port 8080, restart always. |
 | Sprite automations | `morning-briefing` (`0 7 * * *` Asia/Jakarta, exec + `sleep_if_woken`) and `reminder-heartbeat` (`*/5 * * * *`). |
@@ -77,6 +80,20 @@ Same Sprite, same URL, same connectors and automations — step 3 only.
 5. **Owner view:** open `https://cocoa-cambj.sprites.app/?owner=<ownerKey>` once — the owner's sweater carries the imported memories/reminders and today's 07:00 WIB briefing. Guests get an empty sweater and the synthetic sample briefing.
 
 **Rollback:** redeploy `b149c1c` (v1) with step 3 — the v1 JSON files on the Sprite were never modified, so v1 finds its old data. `cocoa.db` stays on disk for a later re-upgrade.
+
+## Releasing the documents + Coarena revision (27 Dec 2026)
+
+Same Sprite, same URL, same `http` service and automations. Two scripts:
+
+1. **Git:** fast-forward `main` to the revision commit and push `main` (`galuh1300d/hackmas-cocoa`). Code, README and `lib/docs.mjs` are part of that commit.
+2. **Add the Coarena connector:** from the original checkout (the one holding `deploy/.state/`), with `COARENA_API_KEY` exported or available in `../coarena-chat/.env.local`:
+   `deploy/02-create-connectors.sh`. It reads the existing connections, **reuses** `cocoa-llm` and the Exa connector, creates only `cocoa-coarena` (custom API, `base_api_url: https://coarena.ai/api/v1`, `Authorization: Bearer <key>` added by the gateway, access policy `name_prefix: cocoa`, endpoints `/chat/completions` + `/models`), stores the three ids in `deploy/.state/connectors.json`, and runs the free `custom_api/test` (`GET /models`) for both custom connectors. No key is printed or written into the Sprite.
+3. **Push and restart:** `deploy/03-push-and-serve.sh`. It pushes `server.mjs`, `lib/` (including `docs.mjs`), `scripts/`, `public/`, `demo/`, writes `data/config.json` with `connectors.coarena` plus the ordered `llm` list (`Coarena deepseek-v4-1-flash-1017` first, `Groq gpt-oss-120b` second, keeping the existing `ownerKey` and any `limits` override from `deploy/.state/config.json`), registers the `http` service and restarts it. On start the server adds the `documents` table to the existing `cocoa.db`; memories, reminders, inbox and the owner session are untouched.
+4. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — `ok: true`, `process: "up"`, **three** connectors `state: "connected"` (`coarena`, `llm`, `exa`), and `llm` listing Coarena first, Groq second.
+5. **Live API check:** `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app`. On the live Sprite the mock-gateway payload inspections are skipped, so the expected line is `N passed, 0 failed, 7 skipped`; section 14 exercises real document creation through Coarena and downloads/deletes the files. The provider summary in `/api/health` should show attempts only on the Coarena provider (no Groq failures) when Coarena answers every turn.
+6. **Doc screenshot/QA:** the real browser check (`shot-docs.mjs` in the working notes) was run locally against the mock gateway; the live E2E run is the production proof.
+
+**Rollback:** redeploy the Inside Out commit `c85ee9d` with step 3 using a `deploy/.state/connectors.json` that still has `llm` + `exa` (the old `03` script expects only those two keys), or simply edit the Sprite's `data/config.json` so that `llm` lists only `Groq gpt-oss-120b` and restart `http`. The `documents` table is ignored by older code and harmless; files stay on disk. The `cocoa-coarena` connector can be left in place or deleted from the Fly dashboard without affecting Groq/Exa.
 
 ## Checking it worked
 
