@@ -16,6 +16,10 @@
 // inbox ack → briefing privacy → reset.
 const BASE = (process.argv[2] || process.env.COCOA_URL || 'http://127.0.0.1:8089').replace(/\/+$/, '');
 const OWNER_KEY = process.env.COCOA_OWNER_KEY || '';
+// Optional: the local scripted gateway's admin URL (http://127.0.0.1:9999).
+// When set, the Inside-Out section can prove what was — and was not — sent to
+// the model and search connectors. Never set this against a real Sprite.
+const MOCK_ADMIN = (process.env.MOCK_ADMIN_URL || '').replace(/\/+$/, '');
 
 let pass = 0;
 let fail = 0;
@@ -41,8 +45,8 @@ const wibDate = (d = new Date()) =>
 const CLIENTS = [];
 
 /** A tiny cookie-jar client: one instance == one browser session. */
-function makeClient() {
-  let cookie = '';
+function makeClient(initialCookie = '') {
+  let cookie = initialCookie;
   const lastSetCookies = [];
   async function api(path, opts = {}) {
     const headers = { ...(opts.headers || {}) };
@@ -105,6 +109,9 @@ async function main() {
   check('GET /api/health → 200', health.status === 200, `got ${health.status}`);
   check('server process is up', health.json?.ok === true && health.json?.process === 'up');
   check('gateway reachable', health.json?.gateway === 'ok', JSON.stringify(health.json?.gatewayError || ''));
+  for (const key of ['llm', 'exa']) {
+    check(key + ' is present', health.json?.connectors?.some((c) => c.key === key && c.state === 'connected'));
+  }
   for (const c of health.json?.connectors || []) {
     check(`connector ${c.label || c.key} connected`, c.state === 'connected', `state=${c.state}`);
   }
@@ -160,7 +167,11 @@ async function main() {
   const stA2 = await A.api('/api/state');
   check('guest A’s memory is still there', (stA2.json?.memory || []).some((m) => m.id === directMemId));
 
-  console.log('6. one real chat turn calls tools through the gateway');
+  const bFact = await B.api('/api/memory', { method: 'POST', body: { fact: 'guest B ' + marker } });
+  check('guest B has its own marker', Boolean(bFact.json?.item?.id));
+  await A.api('/api/memory/' + encodeURIComponent(directMemId), { method: 'DELETE' });
+  check('remove test seed before agent step', !(await A.api('/api/state')).json?.memory?.length);
+  console.log('6. one chat turn calls tools through the configured gateway');
   for (let i = 0; i < 3; i++) {
     const st = await A.api('/api/state');
     const next = (st.json?.reminders || [])[0];
@@ -231,6 +242,7 @@ async function main() {
   check('reminder no longer listed as upcoming', !(stA4.json?.reminders || []).some((r) => r.id === remId));
   const firedRec = (stA4.json?.fired || []).find((r) => r.id === remId);
   check('reminder marked fired with a timestamp', Boolean(firedRec && firedRec.firedAt), JSON.stringify(firedRec || null));
+  check('inbox and fired timestamps are not early', Date.parse(entry?.at) >= Date.parse(savedRem?.when) && Date.parse(firedRec?.firedAt) >= Date.parse(savedRem?.when));
   check('fired stitch added to the sweater', (stA4.json?.stitches || []).some((s) => s.kind === 'fired' && s.ref === remId));
   check('guest B’s inbox is untouched', ((await B.api('/api/state')).json?.inbox || []).length === 0);
   if (entry) {
@@ -260,8 +272,185 @@ async function main() {
   const stA6 = await A.api('/api/state');
   check('guest A is empty again', (stA6.json?.memory || []).length === 0 && (stA6.json?.reminders || []).length === 0 && (stA6.json?.stitches || []).length === 0 && (stA6.json?.inbox || []).length === 0);
   const stB2 = await B.api('/api/state');
-  check('guest B was not reset by guest A', (stB2.json?.stitches || []).length >= 0 && stB2.json?.session?.id === stB0.json?.session?.id);
+  check('guest B was not reset by guest A', Boolean(bFact.json?.item?.id && stB2.json?.memory?.some(m => m.id === bFact.json.item.id && m.text === 'guest B ' + marker)));
   await B.api('/api/reset', { method: 'POST', body: {} });
+
+  /* --------------------------------------------------------------------- *
+   * 12. Inside Out — the exact one-click demo, pull, close/reopen, bell.  *
+   * --------------------------------------------------------------------- */
+  console.log('12. Inside Out: exact demo prompt, pull a thread, close/reopen, bell still rings');
+  const mockGet = async (since) => {
+    const r = await fetch(`${MOCK_ADMIN}/__mock/requests?since=${since}`);
+    return (await r.json()).requests || [];
+  };
+  let mockSeq = 0;
+  if (MOCK_ADMIN) mockSeq = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+
+  const D = makeClient();
+  await sleep(1700); // fresh session: no cooldown, but keep turn spacing honest
+  const d0 = await D.api('/api/state');
+  check('fresh guest sees the exact Knit prompt', d0.json?.demo?.knit === 'Remember I like cinnamon in my cocoa. In 20 seconds, remind me to stir it.', d0.json?.demo?.knit || '');
+  check('fresh guest demo state is empty', d0.json?.demoKnit?.memory === false && d0.json?.demoKnit?.reminder === false && d0.json?.demoKnit?.complete === false, JSON.stringify(d0.json?.demoKnit));
+  const tKnit = Date.now();
+  const knit = await D.api('/api/chat', { method: 'POST', body: { text: d0.json.demo.knit, history: [], contextVersion: d0.json.contextVersion } });
+  check('Knit → POST /api/chat → 200', knit.status === 200, knit.text.slice(0, 200));
+  const kEvents = knit.json?.toolEvents || [];
+  const kRemember = kEvents.find((e) => e.name === 'remember' && e.result?.ok);
+  const kRemind = kEvents.find((e) => e.name === 'set_reminder' && e.result?.ok);
+  check('Knit called remember through the agent loop', Boolean(kRemember && /cinnamon/i.test(kRemember.result?.saved?.text || '')), JSON.stringify(kRemember?.result || {}).slice(0, 160));
+  check('Knit called set_reminder through the agent loop', Boolean(kRemind && kRemind.result?.reminder?.id), JSON.stringify(kRemind?.result || {}).slice(0, 160));
+  check('the reminder says “Stir your cocoa”, never the food fact', kRemind?.result?.reminder?.text === 'Stir your cocoa', String(kRemind?.result?.reminder?.text));
+  const d1 = await D.api('/api/state');
+  const demoMem = (d1.json?.memory || [])[0];
+  const demoBell = (d1.json?.reminders || [])[0];
+  check('after Knit: exactly one memory, tagged demo', (d1.json?.memory || []).length === 1 && demoMem?.demo === true && demoMem?.id === kRemember?.result?.saved?.id);
+  check('after Knit: exactly one bell, tagged demo', (d1.json?.reminders || []).length === 1 && demoBell?.demo === true && demoBell?.id === kRemind?.result?.reminder?.id);
+  check('the 20-second bell starts at tool time', Boolean(demoBell) && Date.parse(demoBell.when) >= tKnit + 19000 && Date.parse(demoBell.when) <= Date.now() + 20500, `when=${demoBell?.when}`);
+  check('memory and reminder stitches both exist with their own refs', (d1.json?.stitches || []).some((s) => s.kind === 'memory' && s.ref === demoMem?.id) && (d1.json?.stitches || []).some((s) => s.kind === 'reminder' && s.ref === demoBell?.id));
+  check('demo state is complete', d1.json?.demoKnit?.complete === true && d1.json?.demoKnit?.memory === true && d1.json?.demoKnit?.reminder === true, JSON.stringify(d1.json?.demoKnit));
+
+  if (MOCK_ADMIN) {
+    const knitReqs = await mockGet(mockSeq);
+    const llm = knitReqs.filter((r) => r.connector === 'llm');
+    const sawFact = llm.some((r) => r.messages.some((m) => /cinnamon/i.test(m.content)));
+    check('gateway saw the cinnamon fact during the Knit turn (control)', sawFact);
+    check('the Knit prompt reached the model word-for-word', llm.some((r) => r.messages.some((m) => m.role === 'user' && m.content === d0.json.demo.knit)));
+  } else {
+    skipped('gateway payload inspection during Knit (set MOCK_ADMIN_URL to a script-mode gateway)');
+    skipped('Knit prompt in the model payload (needs MOCK_ADMIN_URL)');
+  }
+
+  await sleep(1700);
+  const again = await D.api('/api/chat', { method: 'POST', body: { text: d0.json.demo.knit, history: [], contextVersion: d1.json.contextVersion } });
+  check('second Knit press is cached (no second model turn)', again.status === 200 && again.json?.cached === true && again.json?.model === 'demo-completion', JSON.stringify({ status: again.status, cached: again.json?.cached, model: again.json?.model }));
+  const d1b = await D.api('/api/state');
+  check('second press: same one memory and same one bell (same id, same time)', (d1b.json?.memory || []).length === 1 && (d1b.json?.reminders || []).length === 1 && d1b.json?.reminders?.[0]?.id === demoBell?.id && d1b.json?.reminders?.[0]?.when === demoBell?.when);
+
+  // A second visitor with their own facts, to prove the pull is scoped.
+  const F = makeClient();
+  const fMem = await F.api('/api/memory', { method: 'POST', body: { fact: 'guest F keeps a spare key' } });
+  const fRem = await F.api('/api/reminders', { method: 'POST', body: { text: 'water the fern', when: new Date(Date.now() + 3 * 3600 * 1000).toISOString() } });
+  check('guest F has its own memory and reminder', Boolean(fMem.json?.item?.id && fRem.json?.item?.id));
+
+  // Pull the cinnamon memory (the "Pull to forget" button calls this DELETE).
+  const pull = await D.api(`/api/memory/${encodeURIComponent(demoMem.id)}`, { method: 'DELETE' });
+  check('pull removes exactly one memory', pull.status === 200 && pull.json?.removed === 1, JSON.stringify(pull.json));
+  const d2 = await D.api('/api/state');
+  check('after pull: zero memories and no memory stitch left', (d2.json?.memory || []).length === 0 && !(d2.json?.stitches || []).some((s) => s.kind === 'memory' || s.ref === demoMem.id));
+  check('after pull: the bell is untouched (same id, same due time)', (d2.json?.reminders || []).length === 1 && d2.json?.reminders?.[0]?.id === demoBell.id && d2.json?.reminders?.[0]?.when === demoBell.when);
+  check('server marks the loose thread as pulled', d2.json?.demoKnit?.pulled === true && d2.json?.demoKnit?.memory === false && d2.json?.demoKnit?.reminder === true, JSON.stringify(d2.json?.demoKnit));
+
+  if (MOCK_ADMIN) {
+    const recipeStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    await sleep(1700);
+    const recipe = await D.api('/api/chat', { method: 'POST', body: { text: d0.json.demo.recipe, history: [], contextVersion: d2.json.contextVersion } });
+    check('recipe search after the pull → 200', recipe.status === 200, recipe.text.slice(0, 200));
+    const rEv = (recipe.json?.toolEvents || []).find((e) => e.name === 'web_search');
+    check('recipe search returned real-shaped Exa sources', rEv?.result?.ok === true && (rEv.result.results || []).length > 0, JSON.stringify(rEv?.result || {}).slice(0, 200));
+    const afterPull = await mockGet(recipeStart);
+    const exaReq = afterPull.filter((r) => r.connector === 'exa' && r.path === 'search');
+    check('Exa received a search query', exaReq.length >= 1);
+    check('the Exa query does NOT carry the pulled cinnamon preference', exaReq.length >= 1 && exaReq.every((r) => !/cinnamon|kayu manis/i.test(String(r.body?.query || ''))), exaReq.map((r) => r.body?.query).join(' | '));
+    const llmAfter = afterPull.filter((r) => r.connector === 'llm');
+    const leakAfter = llmAfter.filter((r) => r.messages.some((m) => /cinnamon|kayu manis/i.test(m.content)));
+    check('no model payload after the pull mentions cinnamon (system prompt, history, tool results)', llmAfter.length >= 1 && leakAfter.length === 0, leakAfter.map((r) => r.messages.find((m) => /cinnamon/i.test(m.content))?.content?.slice(0, 80)).join(' || '));
+    const d2b = await D.api('/api/state');
+    const star = (d2b.json?.stitches || []).find((s) => s.kind === 'search');
+    check('a star stitch appears only for the returned Exa source', Boolean(star && star.meta?.url === rEv?.result?.results?.[0]?.url), JSON.stringify(star?.meta || {}));
+  } else {
+    skipped('recipe search after pull (needs MOCK_ADMIN_URL)');
+    skipped('Exa query content (needs MOCK_ADMIN_URL)');
+    skipped('model payload after pull (needs MOCK_ADMIN_URL)');
+  }
+
+  // Two tabs: a stale transcript that still mentions the pulled fact.
+  if (MOCK_ADMIN) {
+    const staleStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    await sleep(1700);
+    const staleHistory = [
+      { role: 'user', content: 'Remember that I like cinnamon in my hot cocoa.' },
+      { role: 'assistant', content: 'Got it — I will remember the cinnamon.' },
+    ];
+    const stale = await D.api('/api/chat', { method: 'POST', body: { text: 'Hello again, Cocoa.', history: staleHistory, contextVersion: d1.json.contextVersion } });
+    check('a tab with a stale contextVersion gets a fresh transcript (historyAccepted=false)', stale.status === 200 && stale.json?.historyAccepted === false, JSON.stringify({ status: stale.status, accepted: stale.json?.historyAccepted }));
+    const staleReqs = (await mockGet(staleStart)).filter((r) => r.connector === 'llm');
+    check('the stale transcript was NOT sent to the model', staleReqs.length >= 1 && staleReqs.every((r) => r.messages.every((m) => m.role === 'system' || m.role === 'tool' || !/cinnamon/i.test(m.content))), staleReqs.map((r) => r.messages.filter((m) => /cinnamon/i.test(m.content)).map((m) => m.role + ':' + m.content.slice(0, 50)).join(',')).join(' || '));
+    // Positive control: with the current version, the same transcript IS accepted and sent.
+    const freshStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    await sleep(1700);
+    const controlHistory = [
+      { role: 'user', content: 'Remember that my locker code is zq-control-42.' },
+      { role: 'assistant', content: 'Noted, zq-control-42.' },
+    ];
+    const control = await D.api('/api/chat', { method: 'POST', body: { text: 'Just checking in.', history: controlHistory, contextVersion: stale.json?.contextVersion } });
+    check('the same tab, now on the current version, keeps its new transcript (historyAccepted=true)', control.status === 200 && control.json?.historyAccepted === true, JSON.stringify({ status: control.status, accepted: control.json?.historyAccepted }));
+    const controlReqs = (await mockGet(freshStart)).filter((r) => r.connector === 'llm');
+    check('control: accepted history really reaches the model', controlReqs.some((r) => r.messages.some((m) => m.role === 'user' && /zq-control-42/.test(m.content))));
+    check('control: the pulled cinnamon fact is still absent from the payload', controlReqs.every((r) => r.messages.every((m) => !/cinnamon/i.test(m.content))));
+  } else {
+    skipped('stale-tab history isolation payload (needs MOCK_ADMIN_URL)');
+    skipped('history positive control payload (needs MOCK_ADMIN_URL)');
+  }
+
+  // A stale tab replaying the exact Knit prompt must not re-knit the pulled fact.
+  await sleep(1700);
+  const replay = await D.api('/api/chat', { method: 'POST', body: { text: d0.json.demo.knit, history: [], contextVersion: (await D.api('/api/state')).json?.contextVersion } });
+  check('replaying Knit after the pull does not re-create the memory', replay.status === 200 && replay.json?.cached === true && replay.json?.completed === null && (await D.api('/api/state')).json?.memory?.length === 0, JSON.stringify({ status: replay.status, completed: replay.json?.completed, cached: replay.json?.cached }));
+  check('the replay reply says the pulled thread stays out', /did not knit|stays out|pulled/i.test(replay.json?.reply || ''), (replay.json?.reply || '').slice(0, 120));
+
+  // Close the tab: wait for the 15-second heartbeat to deliver the bell, then reopen with the same cookie.
+  console.log('13. close the tab before it is due, reopen in the same browser after the heartbeat');
+  let dmEntry = null;
+  let dmDup = 0;
+  {
+    const deadline = Date.parse(demoBell.when) + 60_000;
+    for (;;) {
+      const s = await D.api('/api/state');
+      const matching = (s.json?.inbox || []).filter((n) => n.reminderId === demoBell.id);
+      dmDup = Math.max(dmDup, matching.length);
+      if (matching.length) {
+        dmEntry = matching[0];
+        break;
+      }
+      if (Date.now() > deadline) break;
+      await sleep(1500);
+    }
+  }
+  check('the pulled fact’s bell arrived in the inbox', Boolean(dmEntry), 'waited 80s');
+  check('exactly one inbox entry for that reminder id', dmEntry ? dmDup === 1 : false, `count=${dmDup}`);
+  check('the inbox entry is not early (arrived at/after the due time)', Boolean(dmEntry && Date.parse(dmEntry.at) >= Date.parse(demoBell.when)), `at=${dmEntry?.at} due=${demoBell.when}`);
+  check('the inbox entry says “Stir your cocoa”', dmEntry?.text === '⏰ Reminder: Stir your cocoa', dmEntry?.text || '');
+  if (dmEntry) {
+    // Reopen: a brand-new page (fresh client) carrying the same browser cookie.
+    const E = makeClient(D.cookie);
+    const e0 = await E.api('/api/state');
+    check('reopened tab resumes the same session', e0.json?.session?.kind === 'guest' && e0.json?.session?.id === d1.json?.session?.id, JSON.stringify({ was: d1.json?.session?.id, now: e0.json?.session?.id }));
+    check('reopened tab: still zero memories (the cinnamon is really gone)', (e0.json?.memory || []).length === 0);
+    const eEntry = (e0.json?.inbox || []).find((n) => n.reminderId === demoBell.id);
+    check('reopened tab: the inbox holds the same entry, matched by reminderId', Boolean(eEntry && eEntry.id === dmEntry.id && eEntry.reminderId === demoBell.id));
+    check('reopened tab: entry.at and reminder.when are both shown by the server', Boolean(eEntry?.at && demoBell.when) && Date.parse(eEntry.at) >= Date.parse(demoBell.when));
+    const eFired = (e0.json?.fired || []).find((r) => r.id === demoBell.id);
+    check('reopened tab: the reminder is recorded as fired (not re-scheduled)', Boolean(eFired && eFired.firedAt && Date.parse(eFired.firedAt) >= Date.parse(demoBell.when)) && !(e0.json?.reminders || []).some((r) => r.id === demoBell.id));
+    check('reopened tab: the fired stitch stays on the sweater', (e0.json?.stitches || []).some((s) => s.kind === 'fired' && s.ref === demoBell.id));
+    check('reopened tab: demo state still says pulled + delivered bell', e0.json?.demoKnit?.pulled === true && e0.json?.demoKnit?.memory === false && e0.json?.demoKnit?.reminder === true, JSON.stringify(e0.json?.demoKnit));
+    if (MOCK_ADMIN) {
+      const reopenStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+      await sleep(1700);
+      const hello = await E.api('/api/chat', { method: 'POST', body: { text: 'Hello from the reopened tab.', history: [], contextVersion: e0.json?.contextVersion } });
+      const helloReqs = (await mockGet(reopenStart)).filter((r) => r.connector === 'llm');
+      check('reopened tab: a new turn still never mentions the pulled fact', hello.status === 200 && helloReqs.length >= 1 && helloReqs.every((r) => r.messages.every((m) => !/cinnamon/i.test(m.content))), hello.text.slice(0, 120));
+    }
+    const ack2 = await E.api('/api/inbox/ack', { method: 'POST', body: { ids: [dmEntry.id] } });
+    check('reopened tab can mark the delivered entry as seen', ack2.status === 200 && ack2.json?.acked === 1);
+  }
+  const fAfter = await F.api('/api/state');
+  check('guest F’s own memory and reminder survive D’s pull', (fAfter.json?.memory || []).some((m) => m.id === fMem.json?.item?.id) && (fAfter.json?.reminders || []).some((r) => r.id === fRem.json?.item?.id));
+  const dReset = await D.api('/api/reset', { method: 'POST', body: {} });
+  const dAfterReset = await D.api('/api/state');
+  check('D’s reset clears memory, bells, inbox and the pulled-thread marker', dReset.status === 200 && (dAfterReset.json?.memory || []).length === 0 && (dAfterReset.json?.reminders || []).length === 0 && (dAfterReset.json?.inbox || []).length === 0 && (dAfterReset.json?.stitches || []).length === 0 && dAfterReset.json?.demoKnit?.pulled === false && dAfterReset.json?.demoKnit?.reminder === false);
+  const fStill = await F.api('/api/state');
+  check('D’s reset does not touch guest F', (fStill.json?.memory || []).some((m) => m.id === fMem.json?.item?.id) && (fStill.json?.reminders || []).some((r) => r.id === fRem.json?.item?.id));
+  await F.api('/api/reset', { method: 'POST', body: {} });
 
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);
 }

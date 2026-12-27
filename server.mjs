@@ -12,6 +12,8 @@ import { createLimiter } from './lib/limits.mjs';
 import { providerSummary } from './lib/status.mjs';
 import { demoKindForText, DEMO, sampleBriefing, msg, formatWhen, isBriefingForToday } from './lib/i18n.mjs';
 import * as store from './lib/store.mjs';
+import { advanceDemoKnit } from './lib/demo.mjs';
+import { chatContextVersion } from './lib/context.mjs';
 import {
   parseCookies,
   sessionCookie,
@@ -163,6 +165,11 @@ function pickSession(req, res, cfg, { fresh = false } = {}) {
   return s;
 }
 
+// Bind a browser transcript to the facts and reset generation on disk (see
+// lib/context.mjs). Old tabs may still hold a transcript that mentions a
+// thread pulled, wiped or reset elsewhere; mismatched history is dropped.
+const contextVersion = chatContextVersion;
+
 function buildState(s) {
   const now = new Date();
   const lang = s.lang;
@@ -181,7 +188,9 @@ function buildState(s) {
   return {
     now: now.toISOString(),
     session: { kind: s.kind, lang, expiresAt: s.expiresAt },
+    contextVersion: contextVersion(s, memory),
     demo: { knit: DEMO.knit[lang], recipe: DEMO.recipe[lang] },
+    demoKnit: store.demoKnitState(s.id),
     memory: memory.map((m) => ({ id: m.id, text: m.text, category: m.category, at: m.at, demo: m.demo })),
     reminders,
     fired,
@@ -339,7 +348,8 @@ async function route(req, res) {
       if (text.length > cfg.limits.chat.maxMessageChars) {
         return json(res, 413, { error: msg('messageTooLong', s.lang), code: 'too_long' });
       }
-      const history = sanitizeHistory(body.history, cfg.limits);
+      const historyMatches = body.contextVersion === contextVersion(s);
+      const history = historyMatches ? sanitizeHistory(body.history, cfg.limits) : [];
       const demo = demoKindForText(text);
 
       const lease = limiter.tryChat(s.id);
@@ -349,21 +359,50 @@ async function route(req, res) {
         return json(res, 429, { error: friendly, code: lease.reason, retryAfterSec: lease.retryAfterSec || null }, headers);
       }
       try {
-        // One-click demo: if the memory and the bell already exist, do not pay for another turn.
-        if (demo === 'knit' && store.hasDemoKnit(s.id).complete) {
-          return json(res, 200, { reply: msg('alreadyKnitted', s.lang), toolEvents: [], demo, cached: true, lang: s.lang });
+        // One-click demo: never pay for a second turn once both records exist,
+        // and never re-knit a memory the visitor pulled. A half-finished demo
+        // only has its missing piece completed (see lib/demo.mjs).
+        if (demo === 'knit') {
+          const step = advanceDemoKnit(s.id, s.lang);
+          if (step.complete) {
+            const events = [];
+            if (step.reminder) {
+              events.push({
+                name: 'set_reminder',
+                args: { text: step.reminder.text },
+                result: { ok: true, reminder: step.reminder, when_local: formatWhen(step.reminder.when, s.lang, { seconds: true }) },
+              });
+            }
+            if (step.memory) {
+              events.push({ name: 'remember', args: { fact: step.memory.text }, result: { ok: true, saved: pick(step.memory, ['id', 'text', 'category', 'at']) } });
+            }
+            const reply = step.cached
+              ? msg('alreadyKnitted', s.lang)
+              : step.keptPulled
+                ? msg('demoKeptPulled', s.lang)
+                : step.completed === 'reminder'
+                  ? msg('demoFinishedReminder', s.lang)
+                  : msg('demoFinishedMemory', s.lang);
+            return json(res, 200, {
+              contextVersion: contextVersion(s),
+              reply,
+              toolEvents: publicToolEvents(events),
+              provider: 'cocoa',
+              model: 'demo-completion',
+              demo,
+              cached: Boolean(step.cached || step.keptPulled),
+              completed: step.completed || null,
+              historyAccepted: historyMatches,
+              lang: s.lang,
+            });
+          }
         }
         const out = await runAgent({ sid: s.id, lang: s.lang, history, userText: text, limiter, demo });
-        if (demo) {
-          const ids = [];
-          for (const t of out.toolEvents) {
-            const r = t.result || {};
-            if (t.name === 'remember' && r.ok && r.saved && r.saved.id) ids.push(r.saved.id);
-            if (t.name === 'set_reminder' && r.ok && r.reminder && r.reminder.id) ids.push(r.reminder.id);
-          }
-          if (ids.length) store.markDemo(s.id, ids);
-        }
+        // The demo flag is written with the records in runTool. Recipe
+        // searches must never retag an existing personal fact as a demo item.
         return json(res, 200, {
+          contextVersion: contextVersion(s),
+          historyAccepted: historyMatches,
           reply: out.text,
           toolEvents: publicToolEvents(out.toolEvents),
           provider: out.provider,
@@ -455,7 +494,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.COCOA_HOST || '0.0.0.0', () => {
   console.log(`Cocoa is awake on :${PORT} (started ${STARTED})`);
   const beat = () => {
     try {

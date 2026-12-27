@@ -3,6 +3,8 @@
 // patches are rendered from the session's stitches/memory/reminders/fired rows
 // in SQLite on the Sprite.
 
+import { createCare } from './inside-out.js';
+
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -12,12 +14,20 @@ const T = {
   en: {
     tagline: 'Your cozy AI companion on her own Fly.io Sprite',
     repo: 'Code & demo',
-    openTitle: 'The sweater that remembers you.',
+    loading: 'Waking Cocoa…',
+    openTitle: 'My AI has a loose thread.',
     openSub:
-      'Cocoa lives on her own Fly.io Sprite. Tell her something worth keeping and she knits it into a gloriously ugly Christmas sweater — every memory a stitch, every reminder a bell. Close the tab: the Sprite keeps your reminder.',
+      'Cocoa wears what she remembers. Turn her sweater inside out and pull a thread to remove one saved fact. The reminder still rings.',
     btnKnit: '🧶 Knit my first reminder',
     btnKnitting: '🧶 Knitting…',
     btnKnitDone: '✓ Reminder knitted',
+    btnFinishReminder: '⏰ Finish: set the reminder',
+    btnFinishMemory: '🧠 Finish: remember the cinnamon',
+    willFinishReminder: 'Only the missing step will run: Cocoa sets the 20-second reminder. Your saved memory is not touched.',
+    willFinishMemory: 'Only the missing step will run: Cocoa saves the cinnamon memory. Your reminder is not touched.',
+    partialMemoryOnly: 'Saved: 🧠 your cinnamon memory. Still missing: ⏰ the 20-second reminder.',
+    partialReminderOnly: 'Saved: ⏰ your 20-second reminder. Still missing: 🧠 the cinnamon memory.',
+    pulledKept: 'Reminder kept. The cinnamon memory you pulled out stays out.',
     btnRecipe: '🔎 Find a cocoa recipe',
     btnRecipeBusy: '🔎 Searching via Exa…',
     btnRecipeRetry: '🔁 Retry the search',
@@ -98,12 +108,20 @@ const T = {
   id: {
     tagline: 'Teman AI hangatmu, tinggal di Sprite Fly.io miliknya sendiri',
     repo: 'Kode & demo',
-    openTitle: 'Sweater yang mengingatmu.',
+    loading: 'Membangunkan Cocoa…',
+    openTitle: 'Ada benang lepas di sweater AI-ku.',
     openSub:
-      'Cocoa tinggal di Sprite Fly.io miliknya sendiri. Ceritakan sesuatu yang layak diingat, dan dia merajutnya ke sweater Natal yang norak dan hangat — tiap ingatan jadi motif, tiap pengingat dapat lonceng. Tutup tab-nya: Sprite-nya tetap menjaga pengingatmu.',
+      'Ingatan Cocoa terajut di sweaternya. Balik sweater, lalu tarik satu benang untuk menghapus satu ingatan. Lonceng pengingat tetap berbunyi.',
     btnKnit: '🧶 Rajut pengingat pertamaku',
     btnKnitting: '🧶 Sedang merajut…',
     btnKnitDone: '✓ Pengingat sudah dirajut',
+    btnFinishReminder: '⏰ Selesaikan: pasang pengingatnya',
+    btnFinishMemory: '🧠 Selesaikan: ingat kayu manisnya',
+    willFinishReminder: 'Hanya langkah yang belum jalan: Cocoa memasang pengingat 20 detik. Ingatanmu yang sudah tersimpan tidak disentuh.',
+    willFinishMemory: 'Hanya langkah yang belum jalan: Cocoa menyimpan ingatan kayu manis. Pengingatmu tidak disentuh.',
+    partialMemoryOnly: 'Tersimpan: 🧠 ingatan kayu manismu. Belum ada: ⏰ pengingat 20 detik.',
+    partialReminderOnly: 'Tersimpan: ⏰ pengingat 20 detikmu. Belum ada: 🧠 ingatan kayu manis.',
+    pulledKept: 'Pengingat tetap ada. Ingatan kayu manis yang kamu tarik tetap lepas.',
     btnRecipe: '🔎 Cari resep cokelat panas',
     btnRecipeBusy: '🔎 Mencari lewat Exa…',
     btnRecipeRetry: '🔁 Coba cari lagi',
@@ -185,7 +203,7 @@ const T = {
 
 const DEMO_FALLBACK = {
   knit: 'Remember I like cinnamon in my cocoa. In 20 seconds, remind me to stir it.',
-  recipe: 'Find a cozy hot cocoa recipe with cinnamon.',
+  recipe: 'Search the web for a classic hot cocoa recipe.',
 };
 
 /* -------------------------------- state -------------------------------- */
@@ -196,6 +214,14 @@ let skew = 0; // server clock − browser clock, ms
 let busy = false; // a chat turn is in flight
 let demoBusy = null; // 'knit' | 'recipe' | null
 let opened = false; // opening scene shrinks after first interaction
+let historyVersion = null;
+let stateRequest = 0;
+function newTranscript() {
+  historyVersion = null;
+  chatHistory = [];
+  $('messages').replaceChildren();
+  closePopover();
+}
 let chatHistory = []; // [{role:'user'|'assistant', content}] sent back as history
 let pollTimer = null;
 let swingTimer = null;
@@ -302,6 +328,7 @@ function applyTexts({ silent = false } = {}) {
   document.documentElement.lang = lang;
   $('tagline').textContent = t('tagline');
   $('repo-link').textContent = t('repo');
+  $('opening-loading').textContent = t('loading');
   $('open-title').textContent = t('openTitle');
   $('open-sub').textContent = t('openSub');
   $('open-alt').textContent = t('openAlt');
@@ -318,7 +345,7 @@ function applyTexts({ silent = false } = {}) {
   $('lang-en').setAttribute('aria-pressed', String(lang === 'en'));
   $('lang-id').setAttribute('aria-pressed', String(lang === 'id'));
   $('patch-pop-close').setAttribute('aria-label', t('close'));
-  $('btn-knit').setAttribute('aria-label', null); // visible text is enough
+  $('btn-knit').removeAttribute('aria-label');
   renderOpening();
   renderSweater({ silent });
   renderBriefing();
@@ -330,7 +357,9 @@ function applyTexts({ silent = false } = {}) {
 /* ------------------------------ state sync ------------------------------ */
 
 async function refreshState(opts = {}) {
+  const request = ++stateRequest;
   const st = await api('/api/state');
+  if (request !== stateRequest) return S;
   applyState(st, opts);
   schedulePoll();
   return st;
@@ -338,6 +367,7 @@ async function refreshState(opts = {}) {
 
 function applyState(st, { initial = false, away = false } = {}) {
   const prev = S;
+  if (historyVersion && st.contextVersion !== historyVersion) newTranscript();
   S = st;
   if (st.now) skew = Date.parse(st.now) - Date.now();
   if (st.session && st.session.lang && st.session.lang !== lang) {
@@ -369,6 +399,8 @@ function applyState(st, { initial = false, away = false } = {}) {
     firstStateDone = true;
     if ((st.stitches || []).length) opened = true;
   }
+  // First state is in: the opening can show its real prompt instead of the loading line.
+  document.documentElement.classList.remove('loading');
 
   renderOpening();
   renderSweater({ silent: firstSweaterRender });
@@ -399,7 +431,7 @@ function schedulePoll() {
     try {
       await refreshState({ away: false });
     } catch {
-      /* keep polling; the banner/state will catch up next time */
+      schedulePoll();
     }
   }, delay);
 }
@@ -423,8 +455,14 @@ function togglePatch(el, on, label) {
 
 function renderSweater({ silent = false } = {}) {
   if (!S) return;
+  const svg = $('sweater');
   const silentBefore = firstSweaterRender;
-  if (silent) firstSweaterRender = true;
+  // A restoring visitor gets every patch back in one frame — no fade from an
+  // empty sweater — while later changes keep their soft transitions.
+  if (silent) {
+    firstSweaterRender = true;
+    if (svg) svg.classList.add('instant');
+  }
 
   const memories = S.memory || [];
   const upcoming = S.reminders || [];
@@ -452,7 +490,10 @@ function renderSweater({ silent = false } = {}) {
     tag.textContent = '';
   }
 
-  if (silent) firstSweaterRender = silentBefore;
+  if (silent) {
+    firstSweaterRender = silentBefore;
+    if (svg) requestAnimationFrame(() => requestAnimationFrame(() => svg.classList.remove('instant')));
+  }
 }
 
 function onFired(f) {
@@ -470,9 +511,8 @@ function onFired(f) {
     marsh.classList.add('pop');
   }
 
-  const isDemo = Boolean(f.demo);
-  const title = isDemo ? `🔔 ${t('timeToStir')}` : `⏰ ${f.text}`;
-  pushReminder(title, `${t('deliveredAt')} ${wibWhen(f.firedAt || f.at, { seconds: true })}`);
+  // Name the reminder itself, then show both times: what was scheduled and when the inbox really got it.
+  pushReminder(`⏰ ${f.text}`, `${t('scheduledFor')} ${wibWhen(f.when, { seconds: true })} · ${t('deliveredAt')} ${wibWhen(f.firedAt || f.at, { seconds: true })}`);
 }
 
 function tickCountdown() {
@@ -678,34 +718,41 @@ function renderDelivered() {
 
 /* -------------------------------- opening -------------------------------- */
 
-function demoKnitDone() {
-  if (!S) return false;
-  const memDemo = (S.memory || []).some((m) => m.demo);
-  const remDemo = (S.reminders || []).some((r) => r.demo) || (S.fired || []).some((r) => r.demo);
-  return memDemo && remDemo;
-}
-
 function renderOpening() {
   const opening = $('opening');
   opening.classList.toggle('shrunk', opened);
   const knit = $('btn-knit');
   const recipe = $('btn-recipe');
-  const done = demoKnitDone();
   const demo = (S && S.demo) || {};
+  // Server truth (SQLite): which half of the one-click demo exists, and
+  // whether a demo memory was pulled on purpose. Never inferred from the DOM.
+  const dk = (S && S.demoKnit) || { memory: false, reminder: false, pulled: false, complete: false };
+  const finishReminder = Boolean(S && dk.memory && !dk.reminder);
+  const finishMemory = Boolean(S && dk.reminder && !dk.memory && !dk.pulled);
+  const done = Boolean(S && dk.reminder && !finishMemory);
 
-  knit.disabled = busy || done;
-  knit.textContent = demoBusy === 'knit' ? t('btnKnitting') : done ? t('btnKnitDone') : t('btnKnit');
+  care.render(S, lang, busy || !!demoBusy);
+  knit.hidden = !S ? false : !(finishReminder || finishMemory || !(dk.reminder || (S.memory || []).length));
+  knit.disabled = busy || !S || demoBusy === 'knit';
+  knit.textContent = demoBusy === 'knit' ? t('btnKnitting') : finishReminder ? t('btnFinishReminder') : finishMemory ? t('btnFinishMemory') : done ? t('btnKnitDone') : t('btnKnit');
 
-  recipe.hidden = !(done || opened);
+  recipe.hidden = !opened || care.active;
   recipe.disabled = busy;
   recipe.textContent = demoBusy === 'recipe' ? t('btnRecipeBusy') : t('btnRecipe');
 
   const will = $('will-send');
-  if (done) {
-    will.textContent = t('willSendRecipe', demo.recipe || DEMO_FALLBACK.recipe);
-  } else {
-    will.textContent = t('willSendKnit', demo.knit || DEMO_FALLBACK.knit);
-  }
+  if (finishReminder) will.textContent = t('willFinishReminder');
+  else if (finishMemory) will.textContent = t('willFinishMemory');
+  else if (done) will.textContent = t('willSendRecipe', demo.recipe || DEMO_FALLBACK.recipe);
+  else will.textContent = t('willSendKnit', demo.knit || DEMO_FALLBACK.knit);
+
+  const note = $('demo-note');
+  let noteText = '';
+  if (finishReminder) noteText = t('partialMemoryOnly');
+  else if (finishMemory) noteText = t('partialReminderOnly');
+  else if (dk.reminder && dk.pulled && !dk.memory) noteText = t('pulledKept');
+  note.hidden = !noteText;
+  note.textContent = noteText;
 }
 
 /* ------------------------------- messages ------------------------------- */
@@ -875,7 +922,7 @@ function historyForApi() {
 }
 
 async function sendChat(text, { source = 'typed' } = {}) {
-  if (busy) return { ok: false, code: 'busy_local' };
+  if (busy || care.active) return { ok: false, code: 'busy_local' };
   const clean = String(text || '').trim();
   if (!clean) return { ok: false, code: 'empty' };
 
@@ -893,14 +940,22 @@ async function sendChat(text, { source = 'typed' } = {}) {
   }, 4500);
 
   try {
-    const data = await api('/api/chat', { method: 'POST', body: { text: clean, history: historyForApi() } });
+    const sentHistory = historyForApi();
+    const data = await api('/api/chat', { method: 'POST', body: { text: clean, history: sentHistory, contextVersion: historyVersion } });
     clearTimeout(still);
     pending.remove();
 
-    chatHistory.push({ role: 'user', content: clean });
+    const forgot = data.toolEvents?.some(ev => ev.name === 'forget' && ev.result?.removed);
+    // If this tab sent a transcript the server refused (a thread was pulled or
+    // reset in another tab), the old transcript must not be kept either.
+    const staleHistory = sentHistory.length > 0 && data.historyAccepted === false;
+    if (forgot || staleHistory) newTranscript();
+    const dropped = forgot || staleHistory;
+    historyVersion = data.contextVersion || null;
+    if (!dropped) chatHistory.push({ role: 'user', content: clean });
     let reply = String(data.reply || '');
     if (looksLikeJson(reply)) reply = t('genericReply');
-    if (reply) chatHistory.push({ role: 'assistant', content: reply });
+    if (reply && !dropped) chatHistory.push({ role: 'assistant', content: reply });
     if (chatHistory.length > 24) chatHistory = chatHistory.slice(-24);
 
     pushCocoa(reply, data.toolEvents || [], { demo: data.demo, userText: clean });
@@ -929,6 +984,9 @@ function presentChatError(err, text, source) {
   const bubbleEl = pushError(err);
   const providerProblem = code === 'provider_down' || code === 'not_configured' || err.status === 502 || err.status === 503 || err.status === 504;
   if (providerProblem || code === 'network') {
+    // Tools may have written before the provider failed: pull fresh state so
+    // the sweater and the demo note show exactly what was saved.
+    refreshState().catch(() => {});
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     const retry = document.createElement('button');
@@ -998,14 +1056,14 @@ async function switchLang(next) {
 /* ---------------------------------- reset --------------------------------- */
 
 async function resetSession() {
-  if (busy) return;
+  if (busy || care.active) return;
   if (!window.confirm(t('resetConfirm'))) return;
   try {
     await api('/api/reset', { method: 'POST', body: {} });
   } catch {
     return;
   }
-  chatHistory = [];
+  newTranscript();
   opened = false;
   deliveredList = [];
   inboxSeen = new Set();
@@ -1086,10 +1144,12 @@ async function boot() {
     applyState(st, { initial: true });
     schedulePoll();
   } catch (err) {
+    document.documentElement.classList.remove('loading');
     pushError(err);
     renderOpening();
   }
   renderOpening();
 }
 
+const care = createCare({ api, refreshState, newTranscript, renderOpening, closePopover });
 boot();

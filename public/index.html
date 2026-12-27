@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="loading">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -7,6 +7,7 @@
     <meta name="description" content="Cocoa — a cozy personal AI companion on her own Fly.io Sprite who knits your memories and reminders into a gloriously ugly Christmas sweater." />
     <title>Cocoa ☕ — the sweater that remembers you</title>
     <link rel="stylesheet" href="/style.css" />
+    <noscript><style>.opening-loading{display:none!important}html.loading #opening>*{display:block!important}html.loading #opening>.cta{display:flex!important}</style></noscript>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='50' font-size='50'%3E☕%3C/text%3E%3C/svg%3E"
@@ -38,7 +39,7 @@
         <section class="stage card" aria-labelledby="stage-h">
           <h2 id="stage-h" class="sr-only">Cocoa's living sweater</h2>
           <div class="sweater-box" id="sweater-box">
-            <svg id="sweater" class="sweater" viewBox="0 0 520 560" role="img" aria-labelledby="sw-title sw-desc">
+            <svg id="sweater" class="sweater" viewBox="0 55 520 505" role="group" aria-labelledby="sw-title sw-desc">
               <title id="sw-title">Cocoa's living Christmas sweater</title>
               <desc id="sw-desc">A knitted cranberry, pine, cream and gold sweater with Cocoa the mug in the middle. Patches appear on it as Cocoa saves memories, sets reminders, gets her morning briefing or finds something with Exa.</desc>
               <defs>
@@ -137,6 +138,13 @@
               <path d="M190 100 C224 134 296 134 330 100" fill="none" stroke="#1f5c46" stroke-width="20" stroke-linecap="round" />
               <path d="M190 100 C224 134 296 134 330 100" fill="none" stroke="#2c7358" stroke-width="13" stroke-linecap="round" stroke-dasharray="2 7" />
 
+              <g id="outer-stitches">
+              <g id="knit-band" pointer-events="none" aria-hidden="true">
+                <rect x="138" y="368" width="244" height="56" rx="5" fill="#173f37"/>
+                <rect x="138" y="368" width="244" height="56" rx="5" fill="url(#knit)"/>
+                <path d="M140 372H380M140 420H380" stroke="#fcdc76" stroke-dasharray="5 4" stroke-width="3"/>
+                <text id="knit-count" x="260" y="405" fill="#fff0bf" text-anchor="middle" font-size="25" font-family="monospace" letter-spacing="2" font-weight="900"></text>
+              </g>
               <!-- ☕ Cocoa the mug, intarsia-knitted in the middle -->
               <g id="cocoa-mug" transform="translate(260 306)">
                 <ellipse cx="0" cy="48" rx="40" ry="6" fill="#000" opacity=".18" />
@@ -228,6 +236,67 @@
                   <path d="M-26 8 L26 8" stroke="#f4e3c1" stroke-width="3" stroke-linecap="round" />
                 </g>
               </g>
+              </g>
+              <g id="care-lining" aria-hidden="true">
+                <defs>
+                  <pattern id="lining-knit" width="14" height="12" patternUnits="userSpaceOnUse">
+                    <rect width="14" height="12" fill="#114c43"/>
+                    <path d="M0 3q4 -4 7 0t7 0M0 9q4 -4 7 0t7 0" stroke="#448574" fill="none" stroke-width="2"/>
+                  </pattern>
+                  <pattern id="selvedge" width="30" height="15" patternUnits="userSpaceOnUse">
+                    <path d="M0 0L15 14L30 0" fill="none" stroke="#ffd463" stroke-width="4"/>
+                    <circle cx="15" cy="3" r="3" fill="#ff6884"/>
+                  </pattern>
+                  <pattern id="purl" width="7" height="7" patternUnits="userSpaceOnUse">
+                    <path d="M0 0H7M0 4H7" stroke="#7b431b" opacity=".12"/>
+                  </pattern>
+                </defs>
+                <use href="#torsoPath" fill="url(#lining-knit)"/>
+                <path d="M139 129L133 489M381 129L387 489" stroke="#eee3bf" stroke-width="8" stroke-dasharray="3 6" fill="none"/>
+                <rect x="142" y="148" width="236" height="16" fill="url(#selvedge)"/>
+                <rect x="139" y="450" width="243" height="16" fill="url(#selvedge)"/>
+                <g fill="none" stroke-width="5" stroke-linecap="round">
+                  <path d="M128 149Q210 226 385 175L130 207Q230 227 382 208M129 375Q176 433 380 401L137 432" stroke="#f597ab"/>
+                  <path d="M125 188Q262 140 391 235C477 284 375 268 401 220S443 224 423 221M120 361L363 443C430 485 426 373 397 403S444 450 471 418" stroke="#f8d560"/>
+                  <path d="M116 206Q119 244 146 221L391 272M133 321Q258 438 368 364S386 320 417 301" stroke="#ff704d"/>
+                  <path d="M141 154C82 106 84 205 131 186L382 351Q357 402 122 393Q93 390 107 421" stroke="#88dbc7"/>
+                </g>
+                <g transform="rotate(-6 258 295)">
+                  <rect x="153" y="178" rx="5" width="218" height="244" fill="#331b1b" opacity=".36"/>
+                  <rect x="149" y="170" rx="5" width="218" height="244" fill="#fff2cf" stroke="#f6dca6" stroke-width="3"/>
+                  <rect x="149" y="170" rx="5" width="218" height="244" fill="url(#purl)"/>
+                  <rect x="157" y="178" rx="3" width="202" height="228" fill="none" stroke="#a3442d" stroke-dasharray="5 4" stroke-width="2"/>
+                  <g fill="#173931" text-anchor="middle">
+                    <text x="258" y="219" font-family="Georgia,serif" font-weight="bold" font-style="italic" font-size="38">Cocoa</text>
+                    <path d="M178 230h161M178 364h161" stroke="#173931" stroke-width="2"/>
+                    <g stroke="#173931" stroke-width="3.3" fill="none" stroke-linejoin="round">
+                      <path d="M180 246l5 25h29l5-25m-37 7q4-6 9 0t9 0t9 0t9 0"/>
+                      <path d="M258 242l19 17-19 17-19-17zM249 258q3-5 8-1t10-1"/>
+                      <path d="M301 245h29v28h-29zM298 242l35 34m0-34l-35 34"/>
+                    </g>
+                    <text id="care-tally" x="258" y="314" font-family="Georgia,serif" font-size="35" font-weight="bold"></text>
+                    <text id="care-name" x="258" y="345" font-family="monospace" font-size="18" font-weight="bold" letter-spacing="2"></text>
+                    <text id="care-bell" x="258" y="390" font-family="monospace" font-size="16" font-weight="bold" letter-spacing="1"></text>
+                  </g>
+                </g>
+                <g id="loose-strand">
+                  <g id="pull-track">
+                    <path d="M105 472H335" stroke="#fff3dc" stroke-width="9" stroke-opacity=".85" stroke-linecap="round"/>
+                    <path d="M105 472H337M322 462l15 10-15 10" stroke="#bc1748" stroke-width="4" stroke-dasharray="5 6" fill="none" stroke-linecap="round"/>
+                    <circle cx="364" cy="472" r="20" stroke="#f9eed4" stroke-width="3" fill="#a30f45"/>
+                    <path d="M354 472h19m-7-7 7 7-7 7" stroke="#fff3dc" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+                  </g>
+                  <path d="M149 319C95 308 145 256 148 304S64 342 94 376S198 437 110 471S12 402 47 404S56 481 12 476" stroke="#801535" stroke-width="10" fill="none" transform="translate(1 3)" opacity=".6"/>
+                  <path d="M149 319C95 308 145 256 148 304S64 342 94 376S198 437 110 471S12 402 47 404S56 481 12 476" stroke="#ff4277" stroke-width="8" fill="none" stroke-linecap="round"/>
+                  <path d="M149 319C95 308 145 256 148 304S64 342 94 376S198 437 110 471S12 402 47 404S56 481 12 476" stroke="#ffb8cc" stroke-width="3" stroke-dasharray="3 5" fill="none"/>
+                  <path id="trail" d="M58 444L58 444" stroke="#ff4277" stroke-width="9" fill="none"/>
+                  <g id="spool" transform="translate(58 436) rotate(13)">
+                    <circle r="40" fill="transparent"/>
+                    <circle cx="0" cy="0" r="31" fill="#da124b" stroke="#991541" stroke-width="2"/>
+                    <path d="M-30 0Q-13 6 1 29M-30-9Q-9-2 10 28M-26-18Q-3-5 18 23M-20-23Q4-12 23 17M-17-22Q-1-19 19-22M-6-15Q11-10 27-16M6-6Q22-5 30-10M-27 10Q-24 18-14 24" stroke="#ff829d" fill="none" stroke-width="4" stroke-linecap="round"/>
+                  </g>
+                </g>
+              </g>
             </svg>
 
             <!-- evidence popover for a clicked patch -->
@@ -246,20 +315,33 @@
 
         <!-- ─────────────── chat ─────────────── -->
         <section class="chat card" aria-label="Chat with Cocoa">
+          <section id="care" class="care" hidden aria-labelledby="care-title">
+            <div class="care-top"><span id="care-label"></span><button type="button" id="turn-back" class="linklike"></button></div>
+            <h2 id="care-title" tabindex="-1"></h2>
+            <p id="care-lead"></p>
+            <p id="care-motto" class="care-motto" hidden></p>
+            <div id="care-list"></div>
+            <div id="care-kept"></div>
+            <p id="care-status" role="status"></p>
+            <p id="care-scope"></p>
+          </section>
           <article id="briefing" class="briefing" hidden aria-live="polite"></article>
 
           <div id="delivered" class="delivered" hidden aria-live="polite"></div>
 
           <div id="opening" class="opening">
-            <h2 id="open-title">The sweater that remembers you.</h2>
+            <p id="opening-loading" class="opening-loading" role="status">Waking Cocoa…</p>
+            <h2 id="open-title">My AI has a loose thread.</h2>
             <p id="open-sub" class="open-sub">
-              Cocoa lives on her own Fly.io Sprite. Tell her something worth keeping and she knits it into a gloriously ugly Christmas sweater — every memory a stitch, every reminder a bell. Close the tab: the Sprite keeps your reminder.
+              Cocoa wears what she remembers. Turn her sweater inside out and pull a thread to remove one saved fact. The reminder still rings.
             </p>
             <div class="cta">
               <button type="button" id="btn-knit" class="btn primary">🧶 Knit my first reminder</button>
+              <button type="button" id="turn" class="btn primary" aria-controls="care" hidden></button>
               <button type="button" id="btn-recipe" class="btn ghost" hidden>🔎 Find a cocoa recipe</button>
             </div>
             <p id="will-send" class="will-send"></p>
+            <p id="demo-note" class="demo-note" role="status" hidden></p>
             <p id="open-alt" class="open-alt">…or just say hi to Cocoa below.</p>
           </div>
 

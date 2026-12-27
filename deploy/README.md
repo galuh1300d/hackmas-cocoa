@@ -66,6 +66,18 @@ created while v2 was live lives only in `cocoa.db` (kept on disk) — copy it ou
 before rolling back if it matters. To re-import later, delete the
 `legacy_import` row from `meta` after restoring the JSON files.
 
+## Releasing the Inside Out revision (27 Dec 2026)
+
+Same Sprite, same URL, same connectors and automations — step 3 only.
+
+1. **Git:** fast-forward `main` to the revision commit and push `main` to the public repo (`galuh1300d/hackmas-cocoa`). The README, `demo/cocoa-demo.mp4` (44.3 s) and screenshots are part of that commit.
+2. **Push to the Sprite:** run `deploy/03-push-and-serve.sh` from the original checkout (the one that holds `deploy/.state/` — connector ids and the existing `ownerKey`). It overwrites `server.mjs`, `lib/`, `scripts/`, `public/`, `demo/`, `README.md` and re-pushes the same `data/config.json`.
+3. **Wait for the service:** `fly sprites services logs -s cocoa http --tail 40` — expect `[cocoa] listening on :8080`, the one-time `legacy_import` line for the owner session, and the harmless `node:sqlite` ExperimentalWarning. Check `curl -sS https://cocoa-cambj.sprites.app/api/health` shows `ok: true` and both connectors `connected: true`.
+4. **Live API check (owner + guests):** set `COCOA_OWNER_KEY` to the `ownerKey` in `deploy/.state/config.json`, then `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app`. On a live run the mock-gateway payload inspections are skipped (there is no `MOCK_ADMIN_URL` on the Sprite), so expect **96 passed, 0 failed, 7 skipped** with the owner key. Locally, against the scripted gateway with `MOCK_ADMIN_URL`, the same script gives 110 passed, 0 failed. The live run is what first exercises the real Groq tool-calling path with the Inside Out prompts and the live Exa connector. The script creates a few guest sessions and resets them in `finally`; the owner login only reads the briefing state.
+5. **Owner view:** open `https://cocoa-cambj.sprites.app/?owner=<ownerKey>` once — the owner's sweater carries the imported memories/reminders and today's 07:00 WIB briefing. Guests get an empty sweater and the synthetic sample briefing.
+
+**Rollback:** redeploy `b149c1c` (v1) with step 3 — the v1 JSON files on the Sprite were never modified, so v1 finds its old data. `cocoa.db` stays on disk for a later re-upgrade.
+
 ## Checking it worked
 
 ```bash

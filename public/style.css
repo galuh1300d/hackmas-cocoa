@@ -266,6 +266,11 @@ button {
   transition: opacity 0.4s ease, filter 0.2s ease;
 }
 
+/* First paint from saved state: patches are simply there, never faded in. */
+.sweater.instant .patch {
+  transition: none;
+}
+
 .patch.off {
   opacity: 0;
   pointer-events: none;
@@ -1042,3 +1047,74 @@ button {
     scroll-behavior: auto;
   }
 }
+
+/* Inside out. Each row uses a session record, the tag follows the counts. */
+#care-lining, .inside #outer-stitches, #knit-band:not(.has-thread),
+.chat.inside > :not(#care), #care[hidden], #care-status:empty { display: none; }
+.inside #care-lining { display: block; }
+.sweater.turning { animation: inside-turn .54s cubic-bezier(.2,.7,.25,1); }
+@keyframes inside-turn {
+  from { transform: perspective(800px) rotateY(-90deg) scale(.88); }
+  77% { transform: perspective(800px) rotateY(8deg); }
+  to { transform: perspective(800px) rotateY(0); }
+}
+#loose-strand { transition: transform .5s ease-in, opacity .45s ease-in; }
+#loose-strand.gone { transform: translate(-180px,160px) rotate(25deg); opacity: 0; }
+.care { padding: 10px; }
+.care-top { display:flex; justify-content: space-between; align-items:center; gap:10px; margin-bottom:23px; }
+#care-label, .thread small { color: var(--pine); font-weight: 800; font-size:.72rem; text-transform:uppercase; letter-spacing:.12em; }
+.care .linklike { color:var(--red-deep); font-size:.92rem; font-weight:bold; flex-shrink:0; padding:8px 0; }
+#care-title, .opening:not(.shrunk) h2 { color:var(--red-deep); font: bold clamp(1.7rem,3.2vw,2.65rem)/1.07 Georgia,serif; letter-spacing:-.032em; }
+#care-title:focus { outline:none; }
+#care-lead { color: #5f3931; line-height:1.5; margin:12px 0 24px; }
+.care-motto { font: italic bold 1.1rem/1.35 Georgia, 'Times New Roman', serif; color: var(--red-deep); margin:-10px 0 20px; }
+.care-motto::before { content:'🧶 '; font-style: normal; }
+#care-status { color:var(--red-deep); }
+#care-scope { font-size:.82rem; color:var(--muted); line-height:1.5; margin:22px 0 0; }
+.thread { padding:16px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:14px; justify-content:space-between;
+  background:#ffe1dd; border:1.5px dashed #ae2c49; outline:4px solid #ffe1dd; border-radius:10px; margin:14px 4px; }
+.thread small { display:block; color:#a01b42; margin-bottom:6px; }
+.thread strong { font: bold 1.16rem/1.26 Georgia,serif; overflow-wrap:anywhere; }
+.thread>div { flex:1 1 175px; min-width:0; }
+.btn.pull { color:white; background:#a00d42; box-shadow:0 3px #6e0b2e; min-height:44px; }
+.btn.pull:hover { background:#870834; }
+.thread.kept { background:#def1de; border-color:#357052; outline-color:#def1de; }
+.kept small, .kept-state, .empty-tag { color:#165338; font-weight:750; }
+.kept-state { font-size:.94rem; }
+.empty-tag { padding:24px 0; text-align:center; border:2px dashed #c6ae98; border-radius:12px; }
+.opening.shrunk .btn { min-height:42px; font-size:.92rem; }
+@media (min-width:941px) {
+  .opening:not(.shrunk) { padding:24px 12px 12px; gap:14px; }
+  .opening:not(.shrunk) .open-sub { font-size:1.08rem; }
+  .opening:not(.shrunk) .btn { min-height:50px; }
+  .composer { margin-top:auto; }
+}
+@media (max-width:940px) {
+  .care { padding:2px; }
+  .care-top { margin-bottom:8px; }
+  #care-lead { margin:8px 0 14px; font-size:.95rem; }
+  .care-motto { margin:-4px 0 12px; font-size:1rem; }
+  .thread { padding:12px; gap:10px; }
+  .thread strong { font-size:1.02rem; }
+  .thread>div { flex-basis:132px; }
+  .thread .btn { font-size:.86rem; padding:8px 10px; }
+  #care-label { font-size:.62rem; }
+  .opening:not(.shrunk) h2 { font-size:1.52rem; }
+}
+@media (prefers-reduced-motion:reduce) { .sweater.turning { animation:none; } }
+#loose-strand:not(.draggable) #pull-track { display:none; }
+.draggable #spool { cursor:grab; pointer-events:all; }
+/* Chromium only honours touch-action on the hit node itself, and the spool's hit node is a path inside it. */
+.draggable #spool, .draggable #spool * { touch-action:none; pointer-events:all; }
+.draggable #spool:active { cursor:grabbing; }
+#loose-strand.gone #spool { pointer-events:none; }
+
+/* Inside out · partial demo state (server truth, never a silent retry) */
+.demo-note { margin: 2px 0 0; font-size: .86rem; font-weight: 700; color: var(--red-deep); line-height: 1.45; max-width: 56ch; }
+.opening.shrunk .demo-note { flex-basis: 100%; margin: 0; font-size: .8rem; }
+
+/* Before the first /api/state answer the opening shows only this line, so a
+   returning visitor never sees a flash of "Knit my first reminder". */
+.opening-loading { display: none; margin: 0; font: bold clamp(1.4rem, 2.6vw, 1.72rem)/1.15 Georgia, 'Times New Roman', serif; color: var(--muted); }
+html.loading .opening-loading { display: block; }
+html.loading #opening > :not(.opening-loading) { display: none; }

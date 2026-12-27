@@ -422,3 +422,154 @@ test('db: corrupt legacy JSON is left alone and migration can be retried', () =>
   dbmod.closeDb(dir);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('inside out: same demo tool twice, one bell, one memory even before the final model reply', async () => {
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  const ctx = { sid, demo: 'knit', lang: 'en' };
+  const now = Date.now();
+  for (const fact of ['I like cinnamon', 'I love cinnamon']) {
+    await tools.runTool(ctx, 'remember', { fact });
+    await tools.runTool(ctx, 'set_reminder', { text: 'Stir the cinnamon', when_iso: iso(now + 100000) });
+  }
+  const [bell] = store.listReminders(sid);
+  assert.equal(store.listReminders(sid).length, 1);
+  assert.equal(store.listMemory(sid).length, 1);
+  assert.ok(Date.parse(bell.when) >= now + 20000 && Date.parse(bell.when) <= Date.now() + 20000);
+  assert.equal(bell.text, 'Stir your cocoa');
+  assert.equal(store.hasDemoKnit(sid).complete, true);
+});
+
+test('inside out: unpick one fact, preserve another and deliver the same reminder after reopening', async () => {
+  clearAll();
+  const { buildSystemPrompt } = await import('../lib/agent.mjs');
+  const sid = sessions.createGuest(L).id;
+  const a = store.addMemory(sid, 'I like cinnamon', 'preference', { demo: true });
+  const b = store.addMemory(sid, 'I have a cat named Jelly');
+  const now = Date.now();
+  const bell = store.addReminder(sid, 'Stir your cocoa', iso(now + 20000), { demo: true });
+  assert.match(buildSystemPrompt({ sid }), /cinnamon/);
+  assert.equal(store.removeMemory(sid, a.id), 1);
+  dbmod.closeDb();
+  assert.doesNotMatch(buildSystemPrompt({ sid }), /cinnamon/);
+  assert.match(buildSystemPrompt({ sid }), /Jelly/);
+  assert.equal(store.listMemory(sid)[0].id, b.id);
+  assert.equal(store.listStitches(sid).some(s => s.ref === a.id), false);
+  store.fireDue(new Date(now + 19999));
+  assert.equal(store.listInbox(sid).length, 0);
+  store.fireDue(new Date(now + 20000));
+  store.fireDue(new Date(now + 21000));
+  assert.deepEqual(store.listInbox(sid).map(n => n.reminderId), [bell.id]);
+});
+
+test('inside out: a provider failure after the first tool leaves only the memory; the retry finishes only the reminder', async () => {
+  clearAll();
+  const demo = await import('../lib/demo.mjs');
+  const sid = sessions.createGuest(L).id;
+  const ctx = { sid, demo: 'knit', lang: 'en' };
+  // Tool 1 succeeded, then the provider failed before the reminder tool ran.
+  await tools.runTool(ctx, 'remember', { fact: 'Likes cinnamon in their hot cocoa.', category: 'preference' });
+  assert.deepEqual(store.demoKnitState(sid), { memory: true, reminder: false, pulled: false, complete: false });
+  const memId = store.listMemory(sid)[0].id;
+  const t0 = Date.now();
+  const step = demo.advanceDemoKnit(sid, 'en', { now: t0 });
+  assert.equal(step.complete, true);
+  assert.equal(step.completed, 'reminder');
+  assert.equal(store.listMemory(sid).length, 1);
+  assert.equal(store.listMemory(sid)[0].id, memId); // the saved memory is untouched
+  const bells = store.listReminders(sid);
+  assert.equal(bells.length, 1);
+  assert.equal(bells[0].text, 'Stir your cocoa');
+  assert.equal(Date.parse(bells[0].when), t0 + 20000);
+  // A second press — and even a model retry calling both tools again — changes nothing.
+  assert.equal(demo.advanceDemoKnit(sid, 'en', { now: t0 + 5000 }).cached, true);
+  await tools.runTool(ctx, 'remember', { fact: 'Likes cinnamon in their hot cocoa.', category: 'preference' });
+  await tools.runTool(ctx, 'set_reminder', { text: 'Stir your cocoa', when_iso: iso(t0 + 99000) });
+  assert.equal(store.listMemory(sid).length, 1);
+  assert.equal(store.listReminders(sid).length, 1);
+  assert.equal(store.listReminders(sid)[0].id, bells[0].id);
+  assert.equal(store.listReminders(sid)[0].when, bells[0].when);
+});
+
+test('inside out: reversed tool order and a single missing tool converge to one memory and one bell', async () => {
+  clearAll();
+  const demo = await import('../lib/demo.mjs');
+  // The model called set_reminder first, remember second.
+  const a = sessions.createGuest(L).id;
+  const ctxA = { sid: a, demo: 'knit', lang: 'en' };
+  const r = await tools.runTool(ctxA, 'set_reminder', { text: 'anything the model made up', when_iso: iso(Date.now() + 5000) });
+  await tools.runTool(ctxA, 'remember', { fact: 'Likes cinnamon in their hot cocoa.', category: 'preference' });
+  const bellA = store.listReminders(a);
+  assert.equal(bellA.length, 1);
+  assert.equal(bellA[0].id, r.reminder.id);
+  assert.equal(bellA[0].text, 'Stir your cocoa'); // never the model's text or the food fact
+  assert.ok(Math.abs(Date.parse(bellA[0].when) - (Date.now() + 20000)) < 1500);
+  assert.deepEqual(store.demoKnitState(a), { memory: true, reminder: true, pulled: false, complete: true });
+  assert.equal(demo.advanceDemoKnit(a, 'en').cached, true);
+  assert.equal(store.listReminders(a).length, 1);
+  // Only the reminder succeeded; the missing memory is the only thing finished (in Indonesian).
+  const b = sessions.createGuest(L).id;
+  const ctxB = { sid: b, demo: 'knit', lang: 'id' };
+  await tools.runTool(ctxB, 'set_reminder', { text: 'x', when_iso: iso(Date.now() + 5000) });
+  assert.deepEqual(store.demoKnitState(b), { memory: false, reminder: true, pulled: false, complete: false });
+  const step = demo.advanceDemoKnit(b, 'id');
+  assert.equal(step.completed, 'memory');
+  assert.equal(store.listMemory(b).length, 1);
+  assert.match(store.listMemory(b)[0].text, /kayu manis/i);
+  assert.equal(store.listReminders(b)[0].text, 'Aduk cokelat panasmu');
+  assert.deepEqual(store.demoKnitState(b), { memory: true, reminder: true, pulled: false, complete: true });
+  // The other session was not touched.
+  assert.equal(store.listMemory(a).length, 1);
+  assert.equal(store.listReminders(a)[0].id, bellA[0].id);
+});
+
+test('inside out: a pulled demo memory is never knitted back automatically; reset clears the loose thread', async () => {
+  clearAll();
+  const demo = await import('../lib/demo.mjs');
+  const sid = sessions.createGuest(L).id;
+  const ctx = { sid, demo: 'knit', lang: 'en' };
+  await tools.runTool(ctx, 'remember', { fact: 'Likes cinnamon in their hot cocoa.', category: 'preference' });
+  await tools.runTool(ctx, 'set_reminder', { text: 'Stir your cocoa', when_iso: iso(Date.now() + 20000) });
+  const mem = store.listMemory(sid)[0];
+  const bell = store.listReminders(sid)[0];
+  assert.equal(store.removeMemory(sid, mem.id), 1);
+  assert.deepEqual(store.demoKnitState(sid), { memory: false, reminder: true, pulled: true, complete: false });
+  const kept = demo.advanceDemoKnit(sid, 'en', { now: Date.now() + 1000 });
+  assert.equal(kept.keptPulled, true);
+  assert.equal(store.listMemory(sid).length, 0);
+  assert.equal(store.listReminders(sid)[0].id, bell.id);
+  assert.equal(store.listReminders(sid)[0].when, bell.when);
+  assert.ok(store.listStitches(sid).some((s) => s.kind === 'pulled' && s.meta.memoryId === mem.id));
+  // A reset wipes the tombstone so an explicit new demo can start clean.
+  store.resetSession(sid);
+  assert.deepEqual(store.demoKnitState(sid), { memory: false, reminder: false, pulled: false, complete: false });
+  assert.equal(demo.advanceDemoKnit(sid, 'en').complete, false);
+});
+
+test('inside out: chat context version follows memory, reset and stays per session', async () => {
+  clearAll();
+  const { chatContextVersion } = await import('../lib/context.mjs');
+  const a = sessions.createGuest(L);
+  const b = sessions.createGuest(L);
+  const v0 = chatContextVersion(a);
+  const m1 = store.addMemory(a.id, 'first fact');
+  const v1 = chatContextVersion(a);
+  const m2 = store.addMemory(a.id, 'second fact');
+  const v2 = chatContextVersion(a);
+  assert.notEqual(v1, v0);
+  assert.notEqual(v2, v1);
+  assert.equal(chatContextVersion(a), v2); // stable while nothing changes
+  store.removeMemory(a.id, m1.id);
+  const v3 = chatContextVersion(a);
+  assert.notEqual(v3, v2);
+  assert.equal(store.removeMemory(a.id, m2.id), 1);
+  const v4 = chatContextVersion(a);
+  assert.notEqual(v4, v3);
+  store.addMemory(a.id, 'third fact');
+  const v5 = chatContextVersion(a);
+  store.resetSession(a.id);
+  const v6 = chatContextVersion(a);
+  assert.notEqual(v6, v5);
+  assert.equal(store.resetEpoch(a.id), '1');
+  assert.notEqual(chatContextVersion(b), v6);
+});

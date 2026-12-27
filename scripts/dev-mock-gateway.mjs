@@ -132,7 +132,7 @@ function scriptCompletion(body) {
     calls.push(toolCall('set_reminder', { text: reminderText, when_iso: isoWib(Date.now() + ms) }));
   }
   if (wantsSearch && toolNames.has('web_search')) {
-    const q = isRecipe ? (id ? 'resep cokelat panas kayu manis' : 'cozy hot cocoa recipe with cinnamon') : text.slice(0, 120);
+    const q = isRecipe ? (id ? 'resep cokelat panas' : 'hot cocoa recipe') : text.slice(0, 120);
     calls.push(toolCall('web_search', { query: q, num_results: 3 }));
   }
   if (calls.length) return { role: 'assistant', content: '', tool_calls: calls };
@@ -156,10 +156,10 @@ function scriptExa(sub, body) {
     return {
       results: [
         {
-          title: 'Cozy Hot Cocoa Recipe with Cinnamon',
-          url: 'https://cocoa.example.com/recipes/cozy-hot-cocoa',
+          title: 'Classic Hot Cocoa Recipe',
+          url: 'https://cocoa.example.com/recipes/classic-hot-cocoa',
           publishedDate: '2026-12-01',
-          text: 'Warm up with a rich hot cocoa: whisk cocoa powder with milk, add a cinnamon stick and a pinch of salt, then top with marshmallows.',
+          text: 'Warm up with a rich hot cocoa: whisk cocoa powder with milk, a pinch of salt and a little sugar, then top with marshmallows.',
         },
         {
           title: 'Sprites by Fly.io — docs',
@@ -170,8 +170,20 @@ function scriptExa(sub, body) {
       ],
     };
   }
-  const url = (body.urls && body.urls[0]) || 'https://cocoa.example.com/recipes/cozy-hot-cocoa';
-  return { results: [{ url, title: 'Cozy Hot Cocoa Recipe with Cinnamon', text: 'Warm up with a rich hot cocoa. Add a cinnamon stick and marshmallows.' }] };
+  const url = (body.urls && body.urls[0]) || 'https://cocoa.example.com/recipes/classic-hot-cocoa';
+  return { results: [{ url, title: 'Classic Hot Cocoa Recipe', text: 'Warm up with a rich hot cocoa: whisk cocoa powder with milk, a pinch of salt and a little sugar, then top with marshmallows.' }] };
+}
+
+/* ----------------------------- request log ----------------------------- */
+// Script mode only: an in-memory ring of what the server sent to the simulated
+// connectors, so tests can prove what did (and did not) leave the Sprite.
+// Never enabled in proxy mode, never written to disk.
+const REQUESTS = [];
+let requestSeq = 0;
+function record(entry) {
+  if (MODE !== 'script') return;
+  REQUESTS.push({ seq: ++requestSeq, at: Date.now(), ...entry });
+  if (REQUESTS.length > 200) REQUESTS.splice(0, REQUESTS.length - 200);
 }
 
 /* -------------------------------- server ------------------------------- */
@@ -181,6 +193,14 @@ http
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
     if (req.method === 'GET' && p === '/v1/gateway/list') return send(res, 200, { connections: CONNECTIONS.connection, restricted: [], available: [] });
+    if (p === '/__mock/requests' && MODE === 'script') {
+      if (req.method === 'DELETE') {
+        REQUESTS.length = 0;
+        return send(res, 200, { ok: true });
+      }
+      const since = Number(url.searchParams.get('since') || 0);
+      return send(res, 200, { mode: MODE, requests: REQUESTS.filter((r) => r.seq > since) });
+    }
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks).toString('utf8');
@@ -194,6 +214,11 @@ http
         } catch {
           /* ignore */
         }
+        record({
+          connector: 'llm',
+          messages: (body.messages || []).map((m) => ({ role: m.role, content: String(m.content || '') })),
+          toolNames: (body.tools || []).map((t) => t.function && t.function.name).filter(Boolean),
+        });
         return send(res, 200, {
           id: `mock-${Date.now()}`,
           choices: [{ index: 0, message: scriptCompletion(body), finish_reason: 'stop' }],
@@ -212,6 +237,7 @@ http
         } catch {
           /* ignore */
         }
+        record({ connector: 'exa', path: sub, body });
         return send(res, 200, scriptExa(sub, body));
       }
       return proxy(res, `${EXA_BASE}/${sub}`, { 'x-api-key': EXA_KEY }, raw);
