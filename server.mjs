@@ -182,7 +182,7 @@ function serveRangeFile(req, res, file, type, cache) {
 /** Serve the recorded demo video / stills (also the fallback when a provider is down). */
 function serveMedia(req, res, name) {
   const clean = path.basename(decodeURIComponent(name || ''));
-  if (!['cocoa-demo.mp4', 'cocoa-voice-take.mp4', 'cocoa-blender-reel.mp4', 'screenshot.jpg', 'reminder-fired.jpg', 'mobile.jpg'].includes(clean)) return json(res, 404, { error: 'not found' });
+  if (!['cocoa-demo.mp4', 'cocoa-voice-take.mp4', 'screenshot.jpg', 'reminder-fired.jpg', 'mobile.jpg'].includes(clean)) return json(res, 404, { error: 'not found' });
   const file = path.join(MEDIA_DIR, clean);
   if (!fs.existsSync(file)) return json(res, 404, { error: 'not found' });
   const stat = fs.statSync(file);

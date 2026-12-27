@@ -149,13 +149,6 @@ function scriptCompletion(body) {
           parts.push(id ? 'Aku belum menemukan ingatan yang cocok tentang itu.' : "I couldn't find a matching memory for that yet.");
         }
       }
-      if (r.render && r.ok) {
-        parts.push(
-          id
-            ? `Siap! Aku render video 3D-mu di Blender Cycles sekarang — kartunya menghitung frame sendiri, dan videonya langsung main begitu selesai.`
-            : `On it! Blender Cycles is rendering your 3D clip now — the card counts frames and plays the video the moment it's done.`
-        );
-      }
       if (r.ok === false && r.error) parts.push(String(r.error));
     }
     return { role: 'assistant', content: parts.join(' ') || (id ? 'Selesai!' : 'All done!') };
@@ -216,13 +209,6 @@ function scriptCompletion(body) {
   }
 
   const calls = [];
-  // Blender renders (scripted): "bikin video 3D di Blender", "render ulang, kameranya pelanin".
-  if (toolNames.has('render_blender') && /\b(blender|render|video 3d|video 3-d|3d video|kamera)\b/.test(lower)) {
-    const slow = /\b(pelan|pelanin|slower|slow|lambat|lembut)\b/.test(lower);
-    const fast = /\b(cepat|cepet|fast|faster|kencang)\b/.test(lower);
-    const title = id ? 'Cocoa dan sweater rajutan' : 'Cocoa and her knitted sweater';
-    return { role: 'assistant', content: '', tool_calls: [toolCall('render_blender', { title, camera: slow ? 'slow' : fast ? 'fast' : 'normal' })] };
-  }
   // Box archive intents (scripted): save the newest document, list, search or read a file.
   const mentionsBox = /\bbox\b/.test(lower);
   const boxAsk = mentionsBox && (toolNames.has('save_to_box') || toolNames.has('box_files') || toolNames.has('box_read'));
