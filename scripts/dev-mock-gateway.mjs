@@ -28,6 +28,7 @@ const CONNECTIONS = {
     { id: 'conn_mock_exa', provider: 'exa' },
     { id: 'conn_mock_dg', provider: 'deepgram' },
     { id: 'conn_mock_pc', provider: 'pinecone' },
+    { id: 'conn_mock_box', provider: 'box' },
   ],
 };
 
@@ -103,6 +104,30 @@ function scriptCompletion(body) {
           id
             ? `Aku sudah membaca dokumen ${r.document.name}: ${flat}`
             : `I read ${r.document.name}: ${flat}`
+        );
+      }
+      if (r.ok && r.file && r.folder && r.document && typeof r.document.id === 'string') {
+        parts.push(
+          id
+            ? `Sudah kusimpan ke arsip Box di folder ${r.folder.name}: ${r.file.name}.`
+            : `Saved to the Box archive in the ${r.folder.name} folder: ${r.file.name}.`
+        );
+      }
+      if (r.ok && Array.isArray(r.files)) {
+        const names = r.files.map((f) => f.name).join(', ');
+        const where = r.scope === 'search' ? (id ? `hasil pencarian Box "${r.query}"` : `Box search "${r.query}"`) : id ? `folder Box ${r.folder ? r.folder.name : ''}` : `the Box folder ${r.folder ? r.folder.name : ''}`;
+        parts.push(
+          id
+            ? `Di ${where} ada ${r.count} file${names ? ': ' + names : ''}.`
+            : `In ${where} there ${r.count === 1 ? 'is' : 'are'} ${r.count} file${r.count === 1 ? '' : 's'}${names ? ': ' + names : ''}.`
+        );
+      }
+      if (r.ok && r.file && typeof r.text === 'string' && r.document === undefined) {
+        const flat = String(r.text).replace(/\s+/g, ' ').trim().slice(0, 140);
+        parts.push(
+          id
+            ? `Dari file Box ${r.file.name}: ${flat}`
+            : `From the Box file ${r.file.name}: ${flat}`
         );
       }
       if (r.document && r.ok && typeof r.text !== 'string') {
@@ -184,6 +209,26 @@ function scriptCompletion(body) {
   }
 
   const calls = [];
+  // Box archive intents (scripted): save the newest document, list, search or read a file.
+  const mentionsBox = /\bbox\b/.test(lower);
+  const boxAsk = mentionsBox && (toolNames.has('save_to_box') || toolNames.has('box_files') || toolNames.has('box_read'));
+  const asksBoxSave = boxAsk && toolNames.has('save_to_box') && /\b(save|simpan|arsip|archive|upload|store|backup|back)\b/.test(lower);
+  const asksBoxRead = boxAsk && !asksBoxSave && toolNames.has('box_read') && /\b(read|baca|open|buka)\b/.test(lower);
+  const asksBoxSearch = boxAsk && !asksBoxSave && !asksBoxRead && toolNames.has('box_files') && /\b(search|cari|find|temukan|look)\b/.test(lower);
+  const asksBoxList = boxAsk && !asksBoxSave && !asksBoxRead && !asksBoxSearch && toolNames.has('box_files') && /\b(list|what|isi|show|tampilkan|lihat|ada|daftar|files?)\b/.test(lower);
+  if (asksBoxSave) return { role: 'assistant', content: '', tool_calls: [toolCall('save_to_box', {})] };
+  if (asksBoxSearch) {
+    const qm = text.match(/\b(?:for|about|tentang|cari|carikan|find|temukan)\s+(.+?)(?:[?.!]|\s+in\s+|\s+di\s+|\s+from\s+|\s+dari\s+)?$/i);
+    const q = (qm && qm[1] ? qm[1] : text).replace(/\bbox\b/gi, '').trim().slice(0, 60) || text.slice(0, 60);
+    return { role: 'assistant', content: '', tool_calls: [toolCall('box_files', { query: q })] };
+  }
+  if (asksBoxRead) {
+    const skip = new Set(['read', 'baca', 'open', 'buka', 'from', 'dari', 'the', 'my', 'box', 'file', 'berkas', 'please', 'tolong', 'me', 'what', 'is', 'in', 'di', 'yang', 'ada', 'isi', 'and', 'dan', 'itu', 'that']);
+    const words = (lower.match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 3 && !skip.has(w));
+    const hit = boxMockState.files.find((f) => words.some((w) => f.name.toLowerCase().includes(w))) || boxMockState.files.find((f) => /\.(txt|md|docx|xlsx|pptx|pdf|json|csv)$/i.test(f.name) && !/foto\.png/.test(f.name)) || boxMockState.files.at(-1);
+    return { role: 'assistant', content: '', tool_calls: [toolCall('box_read', hit ? { file_id: hit.id } : { file_id: '0' })] };
+  }
+  if (asksBoxList) return { role: 'assistant', content: '', tool_calls: [toolCall('box_files', {})] };
   const isRecipe = /recipe|resep/.test(lower);
   // Document requests (scripted): a real make_document call in the requested format.
   const wantsDoc =
@@ -428,6 +473,102 @@ function mockPinecone(res, p, body) {
   return send(res, 200, {});
 }
 
+/* --------------------------------- box mock --------------------------------- */
+// Script mode (and proxy mode for tests): an in-memory Box account behind the
+// Box connector so save_to_box / box_files / box_read can be exercised offline.
+
+const boxMockState = { folders: [], files: [], nextId: 900000 };
+
+function parseMultipart(rawBuf, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
+  if (!m) return [];
+  const boundary = Buffer.from(`--${m[1] || m[2]}`);
+  const parts = [];
+  let idx = rawBuf.indexOf(boundary);
+  while (idx !== -1) {
+    const start = idx + boundary.length;
+    if (rawBuf.subarray(start, start + 2).toString('latin1') === '--') break;
+    const next = rawBuf.indexOf(boundary, start);
+    if (next === -1) break;
+    let chunk = rawBuf.subarray(start + 2, next);
+    if (chunk.subarray(-2).toString('latin1') === '\r\n') chunk = chunk.subarray(0, -2);
+    const sep = chunk.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const head = chunk.subarray(0, sep).toString('utf8');
+      const name = (/name="([^"]+)"/.exec(head) || [])[1] || '';
+      const filename = (/filename="([^"]*)"/.exec(head) || [])[1] || null;
+      parts.push({ name, filename, body: chunk.subarray(sep + 4) });
+    }
+    idx = next;
+  }
+  return parts;
+}
+
+function mockBox(req, res, p, query, rawBuf) {
+  const sub = '/' + (p.split('/conn_mock_box/')[1] || '');
+  const method = req.method;
+  const json = (status, obj) => send(res, status, obj);
+  const nowIso = () => new Date().toISOString();
+  let m = /^\/2\.0\/folders\/([^/]+)\/items$/.exec(sub);
+  if (method === 'GET' && m) {
+    const fid = decodeURIComponent(m[1]);
+    const entries = [
+      ...boxMockState.folders.filter((f) => f.parent === fid).map((f) => ({ id: f.id, type: 'folder', name: f.name })),
+      ...boxMockState.files.filter((f) => f.parent === fid).map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length, modified_at: f.modified_at })),
+    ];
+    if (MODE === 'script') record({ connector: 'box', path: 'folder_items', folder: fid });
+    return json(200, { total_count: entries.length, entries });
+  }
+  if (method === 'POST' && sub === '/2.0/folders') {
+    let body = {};
+    try { body = JSON.parse(rawBuf.toString('utf8') || '{}'); } catch { /* ignore */ }
+    const f = { id: String(++boxMockState.nextId), name: String(body.name || 'Cocoa'), parent: String((body.parent && body.parent.id) || '0') };
+    boxMockState.folders.push(f);
+    if (MODE === 'script') record({ connector: 'box', path: 'folder_create', name: f.name, parent: f.parent });
+    return json(201, { id: f.id, type: 'folder', name: f.name, parent: { id: f.parent } });
+  }
+  if (method === 'GET' && sub === '/2.0/search') {
+    const q = (query.get('query') || '').toLowerCase();
+    const hits = [
+      ...boxMockState.folders.map((f) => ({ id: f.id, type: 'folder', name: f.name })),
+      ...boxMockState.files.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length, modified_at: f.modified_at })),
+    ].filter((e) => e.name.toLowerCase().includes(q));
+    if (MODE === 'script') record({ connector: 'box', path: 'search', query: q, hits: hits.length });
+    return json(200, { total_count: hits.length, entries: hits });
+  }
+  if (method === 'POST' && sub === '/upload/files/content') {
+    const parts = parseMultipart(rawBuf, req.headers['content-type'] || '');
+    let attrs = {};
+    try { attrs = JSON.parse((parts.find((x) => x.name === 'attributes') || {}).body?.toString('utf8') || '{}'); } catch { /* ignore */ }
+    const filePart = parts.find((x) => x.name === 'file');
+    const entry = {
+      id: String(++boxMockState.nextId),
+      name: String(attrs.name || (filePart && filePart.filename) || 'file'),
+      parent: String((attrs.parent && attrs.parent.id) || '0'),
+      bytes: Buffer.from(filePart ? filePart.body : []),
+      modified_at: nowIso(),
+    };
+    boxMockState.files.push(entry);
+    if (MODE === 'script') record({ connector: 'box', path: 'upload', name: entry.name, folder: entry.parent, bytes: entry.bytes.length });
+    return json(201, { total_count: 1, entries: [{ id: entry.id, type: 'file', name: entry.name, size: entry.bytes.length, modified_at: entry.modified_at }] });
+  }
+  m = /^\/2\.0\/files\/([^/]+)$/.exec(sub);
+  if (method === 'GET' && m) {
+    const f = boxMockState.files.find((x) => x.id === decodeURIComponent(m[1]));
+    if (!f) return json(404, { type: 'error', status: 404, code: 'not_found' });
+    return json(200, { type: 'file', id: f.id, name: f.name, size: f.bytes.length, modified_at: f.modified_at });
+  }
+  m = /^\/2\.0\/files\/([^/]+)\/content$/.exec(sub);
+  if (method === 'GET' && m) {
+    const f = boxMockState.files.find((x) => x.id === decodeURIComponent(m[1]));
+    if (!f) return json(404, { type: 'error', status: 404, code: 'not_found' });
+    if (MODE === 'script') record({ connector: 'box', path: 'download', file: f.id, name: f.name });
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    return res.end(f.bytes);
+  }
+  return json(403, { error: 'endpoint is not supported by the Box connector' });
+}
+
 /* -------------------------------- server ------------------------------- */
 
 http
@@ -435,6 +576,12 @@ http
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
     if (req.method === 'GET' && p === '/v1/gateway/list') return send(res, 200, { connections: CONNECTIONS.connection, restricted: [], available: [] });
+    if (req.method === 'GET' && p === '/__mock/box' && MODE === 'script') {
+      return send(res, 200, {
+        folders: boxMockState.folders,
+        files: boxMockState.files.map((f) => ({ id: f.id, name: f.name, parent: f.parent, size: f.bytes.length })),
+      });
+    }
     if (p === '/__mock/requests' && MODE === 'script') {
       if (req.method === 'DELETE') {
         REQUESTS.length = 0;
@@ -445,7 +592,8 @@ http
     }
     const chunks = [];
     for await (const c of req) chunks.push(c);
-    const raw = Buffer.concat(chunks).toString('utf8');
+    const rawBuf = Buffer.concat(chunks);
+    const raw = rawBuf.toString('utf8');
 
     if (p.includes('/conn_mock_llm/')) {
       if (process.env.MOCK_FAIL_LLM === '1') return send(res, 503, { error: { message: 'mock: model provider unavailable' } });
@@ -495,6 +643,9 @@ http
     }
     if (p.includes('/conn_mock_dg/')) {
       return mockDeepgram(res, p, url.searchParams, raw);
+    }
+    if (p.includes('/conn_mock_box/')) {
+      return mockBox(req, res, p, url.searchParams, rawBuf);
     }
     if (p.includes('/conn_mock_pc/')) {
       let body = {};

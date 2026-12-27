@@ -62,7 +62,7 @@ const T = {
       "Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.",
     about2h: '🔑 Keys stay in Fly',
     about2p:
-      'Model, search, voice and memory API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, upcoming reminders and the text of documents you attach are sent to the model provider, search queries to Exa, saved facts to Pinecone for semantic recall, and voice recordings and spoken replies to Deepgram — nothing else.',
+      'Model, search, voice, memory and Box API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, upcoming reminders and the text of documents you attach are sent to the model provider, search queries to Exa, saved facts to Pinecone for semantic recall, voice recordings and spoken replies to Deepgram, and — only when you ask Cocoa to save or open something in Box — that document or file name to your own Box account — nothing else.',
     chipRemember: '🧠 remembered',
     chipRememberDup: '🧠 already in memory',
     chipRememberFail: '🧠 not saved',
@@ -130,6 +130,13 @@ const T = {
     briefingMeta: (when) => `Written by Cocoa on her Sprite · ${when}`,
     chipRecall: (n) => `🧠 semantic recall · ${n}`,
     chipRecallFail: '🧠 recall failed',
+    chipBoxSave: (name) => `📦 Box · saved ${name}`,
+    chipBoxSaveFail: '📦 not saved to Box',
+    chipBoxList: (n) => `📦 Box · ${n} file${n === 1 ? '' : 's'}`,
+    chipBoxListFail: '📦 Box not reachable',
+    chipBoxRead: '📦 Box file read',
+    chipBoxReadFail: '📦 Box file not read',
+    boxOpen: 'Open in Box',
     micTitle: 'Tap to talk, tap again to send',
     micAria: 'Record a voice message',
     micStopTitle: 'Tap to stop and send',
@@ -201,7 +208,7 @@ const T = {
       'Cocoa berjalan di Sprite Fly.io miliknya sendiri: komputer Linux mungil yang tidur saat sepi dan bangun saat dipanggil. Ingatan, pengingat, dan motif sweater-nya tersimpan di SQLite pada disk Sprite, jadi tetap ada setelah restart dan tab ditutup.',
     about2h: '🔑 Kunci tetap di Fly',
     about2p:
-      'Kunci API model, pencarian, suara, dan ingatan tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, pengingat mendatang, dan teks dokumen yang kamu lampirkan dikirim ke provider model, kueri pencarian ke Exa, fakta yang disimpan ke Pinecone untuk ingatan semantik, serta rekaman suara dan balasan yang dibacakan ke Deepgram — tidak ada yang lain.',
+      'Kunci API model, pencarian, suara, ingatan, dan Box tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, pengingat mendatang, dan teks dokumen yang kamu lampirkan dikirim ke provider model, kueri pencarian ke Exa, fakta yang disimpan ke Pinecone untuk ingatan semantik, rekaman suara dan balasan yang dibacakan ke Deepgram, dan — hanya saat kamu minta Cocoa menyimpan atau membuka sesuatu di Box — dokumen atau nama file itu ke akun Box milikmu sendiri — tidak ada yang lain.',
     chipRemember: '🧠 diingat',
     chipRememberDup: '🧠 sudah ada di ingatan',
     chipRememberFail: '🧠 gagal disimpan',
@@ -269,6 +276,13 @@ const T = {
     briefingMeta: (when) => `Ditulis Cocoa di Sprite-nya · ${when}`,
     chipRecall: (n) => `🧠 ingatan semantik · ${n}`,
     chipRecallFail: '🧠 gagal mengingat',
+    chipBoxSave: (name) => `📦 Box · tersimpan ${name}`,
+    chipBoxSaveFail: '📦 gagal simpan ke Box',
+    chipBoxList: (n) => `📦 Box · ${n} file`,
+    chipBoxListFail: '📦 Box tidak terjangkau',
+    chipBoxRead: '📦 file Box dibaca',
+    chipBoxReadFail: '📦 file Box gagal dibaca',
+    boxOpen: 'Buka di Box',
     micTitle: 'Tekan untuk bicara, tekan lagi untuk kirim',
     micAria: 'Rekam pesan suara',
     micStopTitle: 'Tekan untuk berhenti dan kirim',
@@ -1222,6 +1236,25 @@ function chipFor(ev) {
     fail = !r.ok;
   } else if (ev.name === 'forget') {
     label = r.ok ? t('chipForget') : t('chipForgetFail');
+    fail = !r.ok;
+  } else if (ev.name === 'save_to_box') {
+    if (r.ok && r.file && safeUrl(r.file.url)) {
+      const a = document.createElement('a');
+      a.className = 'chip chip-link';
+      a.href = r.file.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = t('boxOpen');
+      a.textContent = `${t('chipBoxSave', r.file.name)} ↗`;
+      return a;
+    }
+    label = t('chipBoxSaveFail');
+    fail = true;
+  } else if (ev.name === 'box_files') {
+    label = r.ok ? t('chipBoxList', r.count || 0) : t('chipBoxListFail');
+    fail = !r.ok;
+  } else if (ev.name === 'box_read') {
+    label = r.ok ? t('chipBoxRead') : t('chipBoxReadFail');
     fail = !r.ok;
   } else if (ev.name === 'recall_memory') {
     label = r.ok ? t('chipRecall', r.count || 0) : t('chipRecallFail');

@@ -891,6 +891,66 @@ async function main() {
     skipped('Deepgram listen transcript + Pinecone semantic-recall checks (need MOCK_ADMIN_URL pointing at the scripted gateway)');
   }
 
+  console.log('17. Box: Cocoa saves documents to the owner’s Box archive and reads them back');
+  const appJs17 = await (await fetch(`${BASE}/app.js`)).text();
+  check('app.js ships the Open in Box chip in both languages', appJs17.includes('Open in Box') && appJs17.includes('Buka di Box') && appJs17.includes('chipBoxSave'));
+  if (MOCK_ADMIN) {
+    const Y = makeClient();
+    const yStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    const boxState = async () => (await fetch(`${MOCK_ADMIN}/__mock/box`)).json();
+    // Nothing to archive yet: save_to_box answers politely instead of crashing.
+    const yEmpty = await Y.api('/api/chat', { method: 'POST', body: { text: 'Save this to my Box', history: [] } });
+    const yEmptyEv = (yEmpty.json?.toolEvents || []).find((e) => e.name === 'save_to_box');
+    check('save_to_box with no document → no_document, not a crash', yEmpty.status === 200 && yEmptyEv?.result?.ok === false && yEmptyEv?.result?.code === 'no_document', `status=${yEmpty.status} ${JSON.stringify(yEmptyEv?.result || {}).slice(0, 160)}`);
+
+    await sleep(1700);
+    const madeDoc = await Y.api('/api/chat', { method: 'POST', body: { text: 'Make me a Word document about kayu manis', history: [] } });
+    const madeEv = (madeDoc.json?.toolEvents || []).find((e) => e.name === 'make_document' && e.result?.ok);
+    const doc17 = madeEv?.result?.document;
+    check('Cocoa builds a Word document first', madeDoc.status === 200 && Boolean(doc17?.id) && /\.docx$/i.test(doc17?.name || ''), `status=${madeDoc.status} ${JSON.stringify(doc17 || {})}`);
+
+    await sleep(1700);
+    const saved = await Y.api('/api/chat', { method: 'POST', body: { text: 'Save this document to my Box', history: [] } });
+    const saveEv = (saved.json?.toolEvents || []).find((e) => e.name === 'save_to_box');
+    check('save_to_box uploads the newest document', saved.status === 200 && saveEv?.result?.ok === true && saveEv?.result?.file?.name === doc17?.name, `status=${saved.status} ${JSON.stringify(saveEv?.result || {}).slice(0, 220)}`);
+    check('the saved file lives in the “Cocoa” folder with an app.box.com link', saveEv?.result?.folder?.name === 'Cocoa' && /^https:\/\/app\.box\.com\/file\/\d+$/.test(saveEv?.result?.file?.url || ''), JSON.stringify({ folder: saveEv?.result?.folder, url: saveEv?.result?.file?.url }));
+    check('the reply tells the user it was saved to Box', /box/i.test(saved.json?.reply || '') && (saved.json?.reply || '').includes(doc17?.name || '\u0000'), (saved.json?.reply || '').slice(0, 160));
+    const boxReqs = (await mockGet(yStart)).filter((r) => r.connector === 'box');
+    const upReq = boxReqs.find((r) => r.path === 'upload');
+    check('Box received a real multipart upload (bytes > 0)', Boolean(upReq && upReq.bytes > 1000 && upReq.name === doc17?.name), JSON.stringify(upReq || {}));
+    check('Cocoa looked in the owner’s root for the archive folder', boxReqs.some((r) => r.path === 'folder_items' && r.folder === '0'), JSON.stringify(boxReqs.map((r) => r.path).slice(0, 8)));
+    const mock1 = await boxState();
+    const stored = mock1.files.find((f) => f.name === doc17?.name);
+    check('the file is stored inside the Cocoa folder in Box', Boolean(stored) && mock1.folders.some((f) => f.id === stored.parent && f.name === 'Cocoa'), JSON.stringify(mock1).slice(0, 240));
+
+    await sleep(1700);
+    const listed = await Y.api('/api/chat', { method: 'POST', body: { text: 'What is in my Box?', history: [] } });
+    const listEv = (listed.json?.toolEvents || []).find((e) => e.name === 'box_files');
+    check('box_files lists the archive folder', listed.status === 200 && listEv?.result?.ok === true && listEv?.result?.scope === 'folder' && (listEv?.result?.files || []).some((f) => f.name === doc17?.name), `status=${listed.status} ${JSON.stringify(listEv?.result || {}).slice(0, 240)}`);
+
+    await sleep(1700);
+    const searched = await Y.api('/api/chat', { method: 'POST', body: { text: 'Search my Box for cocoa', history: [] } });
+    const searchEv17 = (searched.json?.toolEvents || []).find((e) => e.name === 'box_files');
+    check('box_files can search the whole Box account', searched.status === 200 && searchEv17?.result?.ok === true && searchEv17?.result?.scope === 'search' && searchEv17?.result?.query === 'cocoa', `status=${searched.status} ${JSON.stringify(searchEv17?.result || {}).slice(0, 220)}`);
+
+    await sleep(1700);
+    const readBack = await Y.api('/api/chat', { method: 'POST', body: { text: `Read ${doc17?.name} from Box`, history: [] } });
+    const readEv = (readBack.json?.toolEvents || []).find((e) => e.name === 'box_read');
+    check('box_read downloads and extracts the Box file', readBack.status === 200 && readEv?.result?.ok === true && readEv?.result?.file?.kind === 'docx' && readEv?.result?.total_chars > 20 && readEv?.result?.offset === 0, `status=${readBack.status} ${JSON.stringify(readEv?.result || {}).slice(0, 260)}`);
+    const boxDownReqs = (await mockGet(yStart)).filter((r) => r.connector === 'box' && r.path === 'download');
+    const readReq = boxDownReqs.at(-1);
+    check('box_read fetched metadata then the content from Box', Boolean(readReq && readReq.name === doc17?.name && readEv?.result?.file?.id === stored?.id), JSON.stringify(readReq || {}));
+    check('the read reply quotes the Box file', /cocoa powder|ingredients/i.test(readBack.json?.reply || ''), (readBack.json?.reply || '').slice(0, 160));
+    check('the bytes came back through the Box connector download', (await mockGet(yStart)).some((r) => r.connector === 'box' && r.path === 'download' && r.name === doc17?.name), JSON.stringify((await mockGet(yStart)).filter((r) => r.connector === 'box').map((r) => r.path)));
+
+    // A guest reset wipes the chat session, never the owner’s Box archive.
+    const yReset = await Y.api('/api/reset', { method: 'POST', body: {} });
+    const mock2 = await boxState();
+    check('resetting the guest does not delete Box files', yReset.status === 200 && mock2.files.some((f) => f.name === doc17?.name), JSON.stringify(mock2.files.map((f) => f.name)));
+  } else if (MOCK_ADMIN === '') {
+    skipped('Box save/list/search/read checks (need MOCK_ADMIN_URL pointing at the scripted gateway)');
+  }
+
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);
 }
 

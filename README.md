@@ -115,12 +115,24 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
 * **Best effort:** if Pinecone is slow or down the fact still saves in SQLite and chat keeps working — the tool result reports `semantic: false` or `memory_down`, and the reason is logged on the Sprite. API keys stay in Fly; the Sprite only knows connector ids.
 * **Limits:** semantic recalls 40/day per session and 200/day globally (`limits.tools.memorySessionDayMax` / `memoryGlobalDayMax`).
 
+### Her Box archive (Box connector)
+
+Cocoa can keep documents in the owner's **Box** account through the official Box OAuth connector (scopes `root_readwrite`, API policy scoped to the `cocoa` Sprite: `/2.0/*` and `/upload/*`). Files live in one folder named **`Cocoa`** at the root of the account; it is found by listing the root on first use and created only when missing (the id is cached while the process runs — pin it with `data/config.json → box.folderId` or `COCOA_BOX_FOLDER_ID` at deploy).
+
+* `save_to_box(document_id?)` — saves a document from this conversation (default: the newest one — made by `make_document` or uploaded) into the `Cocoa` folder with its own filename and MIME type; the result carries the Box file id, size, link (`https://app.box.com/file/<id>`) and the folder. The reply gets an **Open in Box ↗** chip linking to the file.
+* Box refuses a second file with the same name in one folder (`409 item_name_in_use`); Cocoa then saves it as `name (2).ext`, `name (3).ext`, … so a repeated save never overwrites or fails.
+* `box_files(query?)` — without a query, lists the `Cocoa` folder (id, name, size, updated, link); with a query, searches the owner's whole Box account (`/2.0/search`) for files and folders.
+* `box_read(file_id, offset?, limit?)` — downloads a Box file (≤ 4 MB) and extracts its text with the same zero-dependency reader as uploads (DOCX, XLSX, PPTX, PDF, text, Markdown, CSV, JSON); returns a 6 000-character slice (max 8 000) with `next_offset` for paging.
+* **Limits** (`limits.tools`): `save_to_box` 20/day per session and 60/day globally; `box_files` 60/day per session and 200/day globally; `box_read` 40/day per session and 150/day globally; 4 MB per file read. Box failures never crash a turn — the tool result reports `box_down` / `box_not_found` / `box_too_large` and the reply says so in the visitor's language.
+* The Box OAuth token is attached by the Sprites gateway inside Fly; the Sprite only knows the connector id and `http://sprite.internal/v1/gateway/box/<conn_id>/…`.
+* **Not claimed:** Box versioning, shared links and deletion are not exposed; a saved document is a copy in Box, so deleting it in Cocoa does not delete it in Box (checked: reset leaves Box files in place).
+
 ## What makes Cocoa a Hack-mas agent
 
 | Hack-mas requirement | How Cocoa does it |
 | --- | --- |
 | Personal agent **running on a Sprite** | Zero-dependency Node server, agent loop, SQLite store, reminders, documents (Word/Excel/PDF/PowerPoint written on the Sprite; your own DOCX/XLSX/PPTX/PDF/text files read on the Sprite), inside-out UI and morning ritual all run on one Fly.io Sprite. Nothing runs on the visitor's machine. |
-| **Uses at least one Sprites connector** | Five, all reachable only through the Sprites gateway: **`cocoa-coarena`** (custom API connector → Coarena `deepseek-v4-1-flash-1017`, the **primary LLM** for chat and document writing/reading), **`cocoa-llm`** (custom API connector → Groq `openai/gpt-oss-120b`, automatic fallback when Coarena is rate-limited or down), **`cocoa-exa`** (official connector → `web_search`, `read_page`), **`deepgram`** (official connector → speech-to-text Nova-3 + read-aloud Aura-2 / Flux Indonesian voice) and **`pinecone`** (official connector → embeddings + `cocoa-memory` index for semantic recall). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **API keys stay in Fly, off the Sprite**. |
+| **Uses at least one Sprites connector** | Six, all reachable only through the Sprites gateway: **`cocoa-coarena`** (custom API connector → Coarena `deepseek-v4-1-flash-1017`, the **primary LLM** for chat and document writing/reading), **`cocoa-llm`** (custom API connector → Groq `openai/gpt-oss-120b`, automatic fallback when Coarena is rate-limited or down), **`cocoa-exa`** (official connector → `web_search`, `read_page`), **`deepgram`** (official connector → speech-to-text Nova-3 + read-aloud Aura-2 / Flux Indonesian voice) **`pinecone`** (official connector → embeddings + `cocoa-memory` index for semantic recall) and **`box`** (official Box OAuth connector → the owner's Box archive in the `Cocoa` folder: `save_to_box`, `box_files`, `box_read`). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **API keys stay in Fly, off the Sprite**. |
 | Built during Hack-mas | Built 26 December 2026; revised 27 December 2026 into **Cocoa — Inside Out** (same submitted entry, same live URL). |
 | Share + submit | See [Hack-mas submission](#hack-mas-submission). |
 
@@ -137,11 +149,14 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
                  │            ├─ lib/agent.mjs    prompt built from THIS session's rows    │
                  │            ├─ lib/tools.mjs    remember / forget / recall_memory /       │
                  │            │                   reminder / search / make_document /      │
-                 │            │                   read_document                            │
+                 │            │                   read_document / save_to_box / box_files / │
+                 │            │                   box_read                                │
                  │            ├─ lib/voice.mjs    Deepgram listen (Nova-3) + speak (Aura-2 /  │
                  │            │                   Flux Indonesian voice)                  │
                  │            ├─ lib/pinecone.mjs embed + upsert / query / delete per-session │
                  │            │                   namespace in cocoa-memory                 │
+                 │            ├─ lib/box.mjs      Box archive: folder "Cocoa", upload, list,  │
+                 │            │                   search, download + extract                │
                  │            ├─ lib/docs.mjs     zero-dependency DOCX/XLSX/PDF/PPTX writer  │
                  │            ├─ lib/extract.mjs  zero-dependency DOCX/XLSX/PPTX/PDF/text reader│
                  │            ├─ lib/demo.mjs     one-click demo: finish only what is missing
@@ -155,6 +170,7 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
                  │       Sprites gateway ── attaches stored credential ──▶ Coarena          │
                  │                       (primary LLM)  Groq (fallback)  Exa (search)         │
                  │                       Deepgram (listen + speak)  Pinecone (memory)         │
+                 │                       Box (owner's archive, "Cocoa" folder)               │
                  │                                                                          │
                  │       Sprites automations (wake the sleeping Sprite):                    │
                  │         morning-briefing   0 7 * * * Asia/Jakarta → scripts/briefing.mjs │
@@ -171,6 +187,7 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
 | `exa` (`cocoa-exa`) | Official API-key connector | `POST /search`, `POST /contents` to Exa. |
 | `deepgram` | Official connector (API key held by Fly) | `POST /v1/listen` (Nova-3 speech-to-text), `POST /v1/speak` (Aura-2 MP3), `POST /v2/speak` (Flux Indonesian voice `flux-dewi-id`). |
 | `pinecone` | Official connector (API key held by Fly) | `POST /embed` (`multilingual-e5-large`, 1024 dims), `POST /indexes/cocoa-memory/vectors/upsert`, `POST /indexes/cocoa-memory/query`, `POST /indexes/cocoa-memory/vectors/delete`. Pinecone API version header `2025-10`. |
+| `box` | Official Box OAuth connector (token held by Fly; owned by the owner's Box account) | `GET /2.0/folders/0/items`, `POST /2.0/folders`, `GET /2.0/folders/<id>/items`, `GET /2.0/search`, `POST /upload/files/content` (multipart: `attributes`, then `file`), `GET /2.0/files/<id>`, `GET /2.0/files/<id>/content`. |
 
 `data/config.json` on the Sprite stores connector **ids**, the ordered `llm` provider list, an `ownerKey` (a random string that only gates the owner's private session), the Pinecone index settings and optional limit overrides. It never stores a provider API key:
 
@@ -183,9 +200,11 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
     "llm": { "id": "conn_…", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
     "exa": { "id": "conn_…", "provider": "exa", "label": "Exa search" },
     "deepgram": { "id": "conn_…", "provider": "deepgram", "label": "Deepgram voice" },
-    "pinecone": { "id": "conn_…", "provider": "pinecone", "label": "Pinecone memory" }
+    "pinecone": { "id": "conn_…", "provider": "pinecone", "label": "Pinecone memory" },
+    "box": { "id": "conn_…", "provider": "box", "label": "Box archive" }
   },
   "pinecone": { "index": "cocoa-memory", "model": "multilingual-e5-large", "topK": 4 },
+  "box": { "folder": "Cocoa" },
   "llm": [
     { "name": "Coarena deepseek-v4-1-flash-1017", "connector": "coarena", "model": "deepseek-v4-1-flash-1017" },
     { "name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low" }
@@ -193,11 +212,11 @@ Every saved fact (`remember`, the Knit demo, a memory from a voice turn) is also
 }
 ```
 
-An access policy on each connector allows only the `cocoa` Sprite (`allow_all: false`, `name_prefix: "cocoa"`, `allowed_endpoints` limited to `/chat/completions` + `/models`, `/search` + `/contents`, and for Deepgram `/v1/listen`, `/v1/speak`, `/v2/speak`, `/v1/models`, `/v1/projects`; the Pinecone connector is scoped to the `cocoa` prefix with its endpoints allowed).
+An access policy on each connector allows only the `cocoa` Sprite (`allow_all: false`, `name_prefix: "cocoa"`, `allowed_endpoints` limited to `/chat/completions` + `/models`, `/search` + `/contents`, and for Deepgram `/v1/listen`, `/v1/speak`, `/v2/speak`, `/v1/models`, `/v1/projects`; the Pinecone connector is scoped to the `cocoa` prefix with its endpoints allowed; the Box OAuth connector is scoped to `cocoa` with `/2.0/*` and `/upload/*` only).
 
 **Why Coarena?** The free Coarena account lists 8 tool-capable models; a live probe through `POST /chat/completions` with a `tools` array found **`deepseek-v4-1-flash-1017`** (and `gpt-6-luna`) returning real `tool_calls`, so `deepseek-v4-1-flash-1017` is the primary model. Because the free tier is small (10 requests/min, a small daily budget), Groq `gpt-oss-120b` stays configured as the second provider in the same ordered list: if Coarena answers with an error the turn is retried on Groq, and `/api/health` shows both providers' attempt counters.
 
-**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history, any document title/body/table the model writes, and the extracted text of a file you attach to a turn (plus any further pages the model reads with `read_document`) go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Voice clips go to Deepgram for transcription; the text of a reply you ask Cocoa to read aloud goes to Deepgram for speech; saved facts and recall queries go to Pinecone for embedding and semantic search (inside your own session namespace). Session cookies and the owner's briefing are never sent. Uploaded files are never sent anywhere except as extracted text on a turn where they are attached or read.
+**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history, any document title/body/table the model writes, and the extracted text of a file you attach to a turn (plus any further pages the model reads with `read_document`) go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Voice clips go to Deepgram for transcription; the text of a reply you ask Cocoa to read aloud goes to Deepgram for speech; saved facts and recall queries go to Pinecone for embedding and semantic search (inside your own session namespace). Only when you ask Cocoa to save or look up something in Box do the document file itself (on save) or your search words / a Box file you asked her to read (on list/search/read) go to the owner's Box account through the Box connector. Session cookies and the owner's briefing are never sent. Uploaded files are never sent anywhere except as extracted text on a turn where they are attached or read.
 
 ---
 
@@ -211,7 +230,7 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 * **Guest data expires** after 24 hours of inactivity; at most 500 guest sessions are kept (oldest idle pruned first). **Start over** wipes only the current session.
 * **Limits enforced in the server process** (`lib/limits.mjs`, defaults in `lib/config.mjs` → overridable in `data/config.json → limits`):
   * chat: 1 in-flight turn per session, 3 globally; 1.5 s cooldown per session; 8 turns / 10 min per session; 40 / day per session; 120 / hour and 400 / day across all sessions;
-  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally; `make_document` 20 / day per session and 80 / day globally; uploads 15 / day per session and 60 / day globally, 4 MB per file (plus the storage caps above); voice 80 transcriptions/day per session (400 global), 80 read-alouds/day per session (400 global), 2 MB per clip; semantic recalls 40/day per session and 200/day globally;
+  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally; `make_document` 20 / day per session and 80 / day globally; uploads 15 / day per session and 60 / day globally, 4 MB per file (plus the storage caps above); voice 80 transcriptions/day per session (400 global), 80 read-alouds/day per session (400 global), 2 MB per clip; semantic recalls 40/day per session and 200/day globally; Box saves 20/day per session (60 global), Box listings/searches 60/day per session (200 global), Box reads 40/day per session (150 global);
   * message size 2000 chars; request bodies capped (64 KB chat, 4 KB control calls).
   * When a cap is hit the visitor gets a friendly message in their language (`429` + `Retry-After` where applicable) — never a stack trace.
 * **No LLM runs for guests on a schedule.** The morning automation only writes the owner's briefing.
@@ -234,17 +253,17 @@ All local runs below were on 27 Dec 2026 against a throw-away data dir, a local 
 
 ```bash
 node --no-warnings --test scripts/test.mjs
-# tests 64 · pass 64 · fail 0
+# tests 70 · pass 70 · fail 0
 ```
 
-Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session; and for **documents + providers**: a real Word, Excel, PDF and PowerPoint file built and checked part by part (OOXML/ZIP structure, XML escaping, slide count, bullet characters, 16:9 slide size, rejection of empty or oversized decks), `.pptx` text extraction in slide order, the ordered provider list is tried in config order — a Coarena HTTP 429 fails over to Groq with the same messages and tools, both providers' attempt/failure counts show up in the health summary, and when both are down the error is `provider_down` naming both providers; real DOCX / XLSX / PDF bytes (ZIP local headers + XML parts, `%PDF-1.4` + xref + `%%EOF`), light-Markdown parsing, spreadsheet cell typing (numbers vs text vs booleans), XML-escaping of hostile text, filename sanitising, size/format validation errors, `make_document` through the tool dispatcher storing a row, per-session document isolation, the newest-24 retention and byte cap, document deletion on reset, and the document quota counter; and for **uploads**: real DOCX / XLSX / PDF bytes written by `lib/docs.mjs` are parsed back by `lib/extract.mjs` (headings, bullets, tables; sheet name + numeric cells; PDF lines), Markdown / CSV / JSON / plain text, refused files (legacy `.doc`, `.exe`, a zip renamed `.txt`, a non-PDF named `.pdf`, a scanned PDF with no text), file-name sanitising (`../../etc/passwd.txt` → `passwd.txt`), upload size/type/empty errors, storing an upload with `source: 'uploaded'` and extracted text, per-session isolation, `read_document` through the tool dispatcher (offset/limit paging, `next_offset`, end-of-document, another session's id refused), and the upload text inlined into the user message by `attachmentContext`; and for **voice + semantic memory**: audio content types normalised and non-audio refused, Deepgram listen path follows the session language (id/en), speak path picks Aura-2 on `/v1/speak` for English and Flux on `/v2/speak` for Indonesian (`speakModelFor` string / per-language map / fallback), transcript + duration + confidence parsing, `cleanSpeakText` strips markdown/links/code and cuts at a sentence, gateway `binary` fetch returns audio bytes without JSON parsing, voice and semantic-memory quotas separate from chat turns, plus the Pinecone namespace path / query / delete helpers.
+Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session; and for **documents + providers**: a real Word, Excel, PDF and PowerPoint file built and checked part by part (OOXML/ZIP structure, XML escaping, slide count, bullet characters, 16:9 slide size, rejection of empty or oversized decks), `.pptx` text extraction in slide order, the ordered provider list is tried in config order — a Coarena HTTP 429 fails over to Groq with the same messages and tools, both providers' attempt/failure counts show up in the health summary, and when both are down the error is `provider_down` naming both providers; real DOCX / XLSX / PDF bytes (ZIP local headers + XML parts, `%PDF-1.4` + xref + `%%EOF`), light-Markdown parsing, spreadsheet cell typing (numbers vs text vs booleans), XML-escaping of hostile text, filename sanitising, size/format validation errors, `make_document` through the tool dispatcher storing a row, per-session document isolation, the newest-24 retention and byte cap, document deletion on reset, and the document quota counter; and for **uploads**: real DOCX / XLSX / PDF bytes written by `lib/docs.mjs` are parsed back by `lib/extract.mjs` (headings, bullets, tables; sheet name + numeric cells; PDF lines), Markdown / CSV / JSON / plain text, refused files (legacy `.doc`, `.exe`, a zip renamed `.txt`, a non-PDF named `.pdf`, a scanned PDF with no text), file-name sanitising (`../../etc/passwd.txt` → `passwd.txt`), upload size/type/empty errors, storing an upload with `source: 'uploaded'` and extracted text, per-session isolation, `read_document` through the tool dispatcher (offset/limit paging, `next_offset`, end-of-document, another session's id refused), and the upload text inlined into the user message by `attachmentContext`; and for **voice + semantic memory**: audio content types normalised and non-audio refused, Deepgram listen path follows the session language (id/en), speak path picks Aura-2 on `/v1/speak` for English and Flux on `/v2/speak` for Indonesian (`speakModelFor` string / per-language map / fallback), transcript + duration + confidence parsing, `cleanSpeakText` strips markdown/links/code and cuts at a sentence, gateway `binary` fetch returns audio bytes without JSON parsing, voice and semantic-memory quotas separate from chat turns, plus the Pinecone namespace path / query / delete helpers; and for **the Box archive**: readiness, folder-name sanitising and the multipart upload body (attributes before file, quotes never break the part header, binary bytes untouched), the `Cocoa` folder is found in the owner's root / created once on first use / remembered for the process / pinned by `folderId`, an upload goes to `/upload/files/content` as `multipart/form-data` with a random `----cocoa-…` boundary and the stored bytes match, a name Box already holds (`409 item_name_in_use`) is retried as `name (2).ext` without touching the first file, listing the folder, searching the account, downloading by id, refusal of a missing file, a bad id and a file Box reports over 4 MB (checked before the content call), `save_to_box` / `box_files` / `box_read` through the tool dispatcher (newest document by default, another session's document id refused, paging with `offset`/`limit` + `next_offset`, plain-text and Word files read back, unsupported types and missing connector / Box outage return friendly errors without throwing), and the separate Box save / list / read quotas.
 
 **2. API end-to-end tests** (`scripts/e2e.mjs` — HTTP against a running server, fresh random guest sessions per run, cleaned up in `finally`):
 
 ```bash
 # local server + script-mode mock gateway + today's briefing + owner key
 COCOA_OWNER_KEY=… MOCK_ADMIN_URL=http://127.0.0.1:9999 node scripts/e2e.mjs http://127.0.0.1:8089
-# 274 passed, 0 failed, 1 skipped   (Cleanup: reset 11 guest session(s) created by this run)
+# 291 passed, 0 failed, 1 skipped   (Cleanup: reset 12 guest session(s) created by this run)
 # the 1 skipped check is the owner-briefing check (COCOA_OWNER_KEY not set in this run)
 ```
 
@@ -291,6 +310,13 @@ Section 16 is **voice + semantic memory** (30 checks: the first 9 run in every m
 * another guest's recall finds nothing and queries their own namespace; pulling the fact deletes its vector (`delete` with the memory id) and recall no longer returns it; reset deletes the whole namespace (`deleteAll`);
 * an Indonesian session transcribes with `language=id` and speaks through the Flux voice: the gateway receives `v2/speak` with `model=flux-dewi-id`; a Flux model requested on `/v1/speak` is refused by the mock exactly as Deepgram refused it live;
 * the speak request carries the markdown-cleaned text (no `**`, URLs or link targets) — checked against what the gateway received.
+
+Section 17 is **the Box archive** (16 checks, scripted gateway emulating Box):
+* the page ships the **Open in Box** chip strings in both languages; `save_to_box` with no document in the session → `no_document`, not a crash;
+* Cocoa builds a Word document, then `save_to_box` uploads it: the result carries the Box file id, name, size and an `app.box.com/file/<id>` link, and the folder is `Cocoa`; the reply tells the guest it was saved to Box;
+* the gateway received a **real multipart upload** (attributes JSON with `parent.id`, then the file part with bytes > 0) and the folder was looked up in the owner's root first (`GET /2.0/folders/0/items`);
+* `box_files` lists the archive folder and, with a query, searches the whole Box account; `box_read` fetches metadata then `/2.0/files/<id>/content`, extracts the Word text, and the reply quotes the file; the bytes are the ones the connector returned;
+* resetting the guest wipes their Cocoa session but **does not delete Box files** (Box is the owner's archive, not guest storage).
 
 **3. Real browser checks** (headless Chromium over CDP, against the local server + mock gateway — not against production):
 
@@ -407,14 +433,15 @@ lib/sessions.mjs              guest cookie sessions + owner key
 lib/limits.mjs                per-session + global quotas, chat concurrency/cooldown
 lib/status.mjs                last provider call outcome for /api/health
 lib/agent.mjs                 system prompt from this session's rows, tool loop, morning briefing
-lib/tools.mjs                 tool schemas + dispatcher (remember, forget, reminder, Exa, make_document, read_document)
+lib/tools.mjs                 tool schemas + dispatcher (remember, forget, recall_memory, reminder, Exa, make_document, read_document, save_to_box, box_files, box_read)
 lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq)
+lib/box.mjs                   Box archive via the Box connector (folder Cocoa, upload, list/search, download)
 lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
-scripts/test.mjs              53 unit/storage tests (node:test)
-scripts/e2e.mjs               end-to-end API checks against a running server (151 checks with mock payload inspection)
+scripts/test.mjs              70 unit/storage tests (node:test)
+scripts/e2e.mjs               end-to-end API checks against a running server (291 checks with mock payload inspection)
 public/                       the living-sweater UI + documents panel + paperclip uploads: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)
 deploy/README.md              deploy notes, upgrade from v1, rollback

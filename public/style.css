@@ -766,6 +766,13 @@ button {
   background: #fff;
 }
 
+.chip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  text-decoration: none;
+}
+
 .chip.fail {
   border-color: #d9a39b;
   color: #8a2a1d;

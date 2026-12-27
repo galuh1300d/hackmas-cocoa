@@ -30,6 +30,7 @@ conns = json.load(open(sys.argv[1]))
 llm, coarena, exa = conns["llm"], conns["coarena"], conns["exa"]
 deepgram = conns.get("deepgram") or {}
 pinecone = conns.get("pinecone") or {}
+box = conns.get("box") or {}
 prev = {}
 try:
     prev = json.load(open(sys.argv[2]))
@@ -48,6 +49,9 @@ cfg = {
     },
     "voice": {"speakModel": os.environ.get("COCOA_SPEAK_MODEL", "aura-2-thalia-en")},
     "pinecone": {"index": os.environ.get("COCOA_PINECONE_INDEX", "cocoa-memory"), "model": "multilingual-e5-large", "topK": 4},
+    # Box archive: one folder in the owner's Box account. The folder is found by
+    # name (or created on first save); pin its id with COCOA_BOX_FOLDER_ID if wanted.
+    "box": {"folder": os.environ.get("COCOA_BOX_FOLDER", "Cocoa")},
     # Primary: Coarena (free tier: 10 rpm, small daily budget) — used for chat
     # and document writing. Fallback: Groq gpt-oss-120b when Coarena is rate
     # limited or down. Keys stay in Fly; only connector ids live here.
@@ -60,6 +64,10 @@ if deepgram.get("id"):
     cfg["connectors"]["deepgram"] = {"id": deepgram["id"], "provider": "deepgram", "label": "Deepgram voice"}
 if pinecone.get("id"):
     cfg["connectors"]["pinecone"] = {"id": pinecone["id"], "provider": "pinecone", "label": "Pinecone memory"}
+if box.get("id"):
+    cfg["connectors"]["box"] = {"id": box["id"], "provider": "box", "label": "Box archive"}
+    if os.environ.get("COCOA_BOX_FOLDER_ID"):
+        cfg["box"]["folderId"] = os.environ["COCOA_BOX_FOLDER_ID"]
 if isinstance(prev.get("limits"), dict):
     cfg["limits"] = prev["limits"]
 # Keep the owner key/limits but always refresh connector ids from connectors.json.

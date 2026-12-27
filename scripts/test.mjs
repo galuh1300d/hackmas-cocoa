@@ -1725,3 +1725,387 @@ test('limits: voice and semantic-memory quotas are separate from chat turns', ()
   limiter.reset();
   assert.equal(limiter.tryTool('s1', 'voice').ok, true);
 });
+
+/* ------------------------------- Box archive ------------------------------- */
+
+const box = await import('../lib/box.mjs');
+
+/** Split a multipart/form-data body into { name, filename, body } parts. */
+function parseMultipart(buf, boundary) {
+  const delim = Buffer.from(`--${boundary}`);
+  const parts = [];
+  let idx = buf.indexOf(delim);
+  while (idx !== -1) {
+    const start = idx + delim.length;
+    if (buf.subarray(start, start + 2).toString() === '--') break;
+    const next = buf.indexOf(delim, start);
+    if (next === -1) break;
+    const part = buf.subarray(start + 2, next - 2); // strip leading and trailing CRLF
+    const headEnd = part.indexOf('\r\n\r\n');
+    const head = part.subarray(0, headEnd).toString('utf8');
+    parts.push({
+      name: (/name="([^"]+)"/.exec(head) || [])[1] || '',
+      filename: (/filename="([^"]*)"/.exec(head) || [])[1] || null,
+      body: part.subarray(headEnd + 4),
+    });
+    idx = next;
+  }
+  return parts;
+}
+
+/** A local stand-in for the Sprites Box connector gateway (same paths Box gets). */
+function fakeBoxGateway() {
+  const state = { folders: [], files: [], calls: [] };
+  let nextId = 9000;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      const u = new URL(req.url, 'http://x');
+      const sub = u.pathname.replace(/^\/v1\/gateway\/box\/conn_mock_box/, '');
+      const type = req.headers['content-type'] || '';
+      state.calls.push({ method: req.method, sub: sub + u.search, type, raw });
+      const json = (status, obj) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      if (req.method === 'GET' && sub === '/2.0/folders/0/items') {
+        const roots = state.folders.filter((f) => f.parent === '0');
+        return json(200, { total_count: roots.length, entries: roots.map((f) => ({ id: f.id, type: 'folder', name: f.name })) });
+      }
+      if (req.method === 'POST' && sub === '/2.0/folders') {
+        const body = JSON.parse(raw.toString('utf8'));
+        const f = { id: String(++nextId), name: body.name, parent: String(body.parent && body.parent.id) };
+        state.folders.push(f);
+        return json(201, { id: f.id, type: 'folder', name: f.name, parent: { id: f.parent } });
+      }
+      let m = /^\/2\.0\/folders\/([^/]+)\/items$/.exec(sub);
+      if (req.method === 'GET' && m) {
+        const list = state.files.filter((f) => f.parent === m[1]);
+        return json(200, {
+          total_count: list.length,
+          entries: list.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length, modified_at: f.modified_at })),
+        });
+      }
+      if (req.method === 'GET' && sub === '/2.0/search') {
+        const q = (u.searchParams.get('query') || '').toLowerCase();
+        const hits = [
+          ...state.folders.map((f) => ({ id: f.id, type: 'folder', name: f.name })),
+          ...state.files.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length })),
+        ].filter((e) => e.name.toLowerCase().includes(q));
+        return json(200, { total_count: hits.length, entries: hits });
+      }
+      if (req.method === 'POST' && sub === '/upload/files/content') {
+        const boundary = /boundary=(.+)$/.exec(type)[1];
+        const parts = parseMultipart(raw, boundary);
+        const attrs = JSON.parse(parts.find((p) => p.name === 'attributes').body.toString('utf8'));
+        const filePart = parts.find((p) => p.name === 'file');
+        const parent = String(attrs.parent.id);
+        if (state.files.some((f) => f.parent === parent && f.name === attrs.name)) {
+          return json(409, { type: 'error', status: 409, code: 'item_name_in_use', message: 'Item with the same name already exists' });
+        }
+        const entry = { id: String(++nextId), name: attrs.name, parent, bytes: filePart.body, modified_at: '2026-12-27T13:30:00.000Z' };
+        state.files.push(entry);
+        return json(201, { total_count: 1, entries: [{ id: entry.id, type: 'file', name: entry.name, size: entry.bytes.length }] });
+      }
+      m = /^\/2\.0\/files\/([^/]+)$/.exec(sub);
+      if (req.method === 'GET' && m) {
+        const f = state.files.find((x) => x.id === m[1]);
+        if (!f) return json(404, { type: 'error', status: 404, code: 'not_found' });
+        return json(200, { type: 'file', id: f.id, name: f.name, size: f.size ?? f.bytes.length, modified_at: f.modified_at });
+      }
+      m = /^\/2\.0\/files\/([^/]+)\/content$/.exec(sub);
+      if (req.method === 'GET' && m) {
+        const f = state.files.find((x) => x.id === m[1]);
+        if (!f) return json(404, { type: 'error', status: 404, code: 'not_found' });
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        return res.end(f.bytes);
+      }
+      return json(403, { error: 'endpoint is not supported by the Box connector' });
+    });
+  });
+  return { server, state };
+}
+
+test('box: readiness, folder name and the multipart upload body', () => {
+  assert.equal(box.boxReady({ connectors: {} }), false);
+  assert.equal(box.boxReady({ connectors: { box: { id: 'b1', provider: 'box' } } }), true);
+  assert.equal(box.boxFolderName({}), 'Cocoa');
+  assert.equal(box.boxFolderName({ box: { folder: '  Arsip//Cocoa  ' } }), 'Arsip Cocoa');
+  assert.equal(box.boxFolderName({ box: { folder: '   ' } }), 'Cocoa');
+  assert.equal(box.boxFileUrl('123'), 'https://app.box.com/file/123');
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, 0x0a, 0x0d]);
+  const body = box.buildBoxUpload({ boundary: 'bnd', name: 'surat "rahasia".docx', parentId: '451664283732', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes });
+  const parts = parseMultipart(body, 'bnd');
+  assert.deepEqual(parts.map((p) => p.name), ['attributes', 'file'], 'attributes precede the file');
+  assert.deepEqual(JSON.parse(parts[0].body.toString('utf8')), { name: 'surat "rahasia".docx', parent: { id: '451664283732' } });
+  assert.equal(parts[1].filename, 'surat _rahasia_.docx', 'quotes never break the part header');
+  assert.deepEqual([...parts[1].body], [...bytes], 'binary bytes are sent untouched');
+  assert.ok(body.toString('latin1').endsWith('\r\n--bnd--\r\n'));
+});
+
+test('box: the archive folder is found in the root, created once on first use, and remembered', async () => {
+  const { server, state } = fakeBoxGateway();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const cfg = { connectors: { box: { id: 'conn_mock_box', provider: 'box', base_url: `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_mock_box` } }, box: { folder: 'Cocoa' } };
+  box.clearBoxCache();
+  try {
+    const made = await box.ensureBoxFolder(cfg);
+    assert.equal(made.created, true);
+    assert.equal(made.name, 'Cocoa');
+    assert.equal(state.folders.length, 1);
+    assert.equal(state.folders[0].parent, '0');
+    const again = await box.ensureBoxFolder(cfg);
+    assert.equal(again.created, false);
+    assert.equal(again.id, made.id);
+    assert.equal(state.folders.length, 1, 'a second save does not create another folder');
+    // A restarted process finds the folder by listing the root.
+    box.clearBoxCache();
+    const found = await box.ensureBoxFolder(cfg);
+    assert.equal(found.created, false);
+    assert.equal(found.id, made.id);
+    assert.equal(state.folders.length, 1);
+    assert.equal(state.calls.filter((c) => c.method === 'POST').length, 1, 'only one POST /2.0/folders ever went out');
+    // An explicitly pinned folder id is used as-is (no listing at all).
+    const pinned = await box.ensureBoxFolder({ ...cfg, box: { folder: 'Cocoa', folderId: '451664283732' } });
+    assert.equal(pinned.id, '451664283732');
+    assert.equal(state.calls.filter((c) => c.sub.startsWith('/2.0/folders/0/items')).length, 2);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('box: uploads go to /upload/files/content as multipart; list, search and download read back what was sent', async () => {
+  const { server, state } = fakeBoxGateway();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const cfg = { connectors: { box: { id: 'conn_mock_box', provider: 'box', base_url: `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_mock_box` } }, box: { folder: 'Cocoa' } };
+  box.clearBoxCache();
+  try {
+    const bytes = Buffer.from('Catatan cokelat panas: susu, kakao, kayu manis.\n');
+    const saved = await box.uploadToBox(cfg, { name: 'catatan-cokelat.txt', mime: 'text/plain', bytes });
+    assert.equal(saved.file.name, 'catatan-cokelat.txt');
+    assert.equal(saved.file.size, bytes.length);
+    assert.equal(saved.file.url, `https://app.box.com/file/${saved.file.id}`);
+    assert.equal(saved.folder.name, 'Cocoa');
+    const up = state.calls.find((c) => c.sub === '/upload/files/content');
+    assert.equal(up.method, 'POST');
+    assert.match(up.type, /^multipart\/form-data; boundary=----cocoa-[0-9a-f]{24}$/);
+    const parts = parseMultipart(up.raw, /boundary=(.+)$/.exec(up.type)[1]);
+    assert.deepEqual(JSON.parse(parts[0].body.toString('utf8')), { name: 'catatan-cokelat.txt', parent: { id: saved.folder.id } });
+    assert.equal(parts[1].body.toString('utf8'), bytes.toString('utf8'));
+
+    // Box refuses a second file with the same name in one folder (409 item_name_in_use):
+    // Cocoa retries as "name (2).ext" and keeps both files.
+    const again = await box.uploadToBox(cfg, { name: 'catatan-cokelat.txt', mime: 'text/plain', bytes });
+    assert.equal(again.file.name, 'catatan-cokelat (2).txt');
+    assert.equal(again.file.id !== saved.file.id, true);
+    assert.equal(state.files.length, 2);
+    assert.equal(state.files[0].name, 'catatan-cokelat.txt', 'the first file is untouched');
+    assert.equal(box.nextBoxName('laporan.docx', 3), 'laporan (3).docx');
+    assert.equal(box.nextBoxName('tanpa-ekstensi', 2), 'tanpa-ekstensi (2)');
+    state.files.pop(); // back to one file for the listing checks below
+
+    const listed = await box.listBox(cfg);
+    assert.equal(listed.scope, 'folder');
+    assert.equal(listed.folder.name, 'Cocoa');
+    assert.equal(listed.entries.length, 1);
+    assert.deepEqual(listed.entries[0], { id: saved.file.id, type: 'file', name: 'catatan-cokelat.txt', size: bytes.length, updated: '2026-12-27T13:30:00.000Z', url: saved.file.url });
+
+    const searched = await box.listBox(cfg, { query: 'cokelat' });
+    assert.equal(searched.scope, 'search');
+    assert.equal(searched.query, 'cokelat');
+    assert.deepEqual(searched.entries.map((e) => e.name), ['catatan-cokelat.txt']);
+    assert.equal((await box.listBox(cfg, { query: 'tidak-ada' })).entries.length, 0);
+
+    const dl = await box.downloadBoxFile(cfg, saved.file.id);
+    assert.equal(dl.file.name, 'catatan-cokelat.txt');
+    assert.equal(dl.bytes.toString('utf8'), bytes.toString('utf8'));
+    await assert.rejects(() => box.downloadBoxFile(cfg, '123456'), (e) => e.code === 'box_not_found' || e.status === 404);
+    await assert.rejects(() => box.downloadBoxFile(cfg, '../etc'), (e) => e.code === 'box_bad_id');
+    // A file Box reports as too large is refused before any download happens.
+    state.files.push({ id: '777777', name: 'besar.pdf', parent: saved.folder.id, bytes: Buffer.alloc(0), modified_at: null });
+    state.files.at(-1).size = 9 * 1024 * 1024;
+    const before = state.calls.length;
+    await assert.rejects(() => box.downloadBoxFile(cfg, '777777'), (e) => e.code === 'box_too_large');
+    assert.equal(state.calls.length, before + 1, 'only the metadata call went out — the content was never downloaded');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('tools: save_to_box uploads the newest document, box_files finds it, box_read reads it back, failures stay friendly', async () => {
+  clearAll();
+  const { server, state } = fakeBoxGateway();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const cfgPath = path.join(TMP, 'config.json');
+  const prevCfg = fs.readFileSync(cfgPath, 'utf8');
+  const base = `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_mock_box`;
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api' }, box: { id: 'conn_mock_box', provider: 'box', base_url: base } },
+    llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }],
+    box: { folder: 'Cocoa' },
+  }));
+  box.clearBoxCache();
+  try {
+    const sid = sessions.createGuest(L).id;
+    const other = sessions.createGuest(L).id;
+    const ctx = { sid, lang: 'en', limiter: createLimiter(L) };
+    const names = tools.TOOLS.map((t) => t.function.name);
+    assert.ok(names.includes('save_to_box') && names.includes('box_files') && names.includes('box_read'), 'the three Box tools are offered to the model');
+    const prompt = (await import('../lib/agent.mjs')).buildSystemPrompt({ sid, lang: 'en' });
+    assert.match(prompt, /save_to_box\(document_id\)/);
+    assert.match(prompt, /box_files\(query\)/);
+    assert.match(prompt, /box_read\(file_id, offset, limit\)/);
+
+    // Nothing to save yet.
+    const none = await tools.runTool(ctx, 'save_to_box', {});
+    assert.equal(none.ok, false);
+    assert.equal(none.code, 'no_document');
+    assert.match(none.error, /no document/i);
+    assert.equal(state.calls.length, 0, 'no Box call was made without a document');
+
+    // Make a Word file, then save it to Box with no arguments (the newest document).
+    const made = await tools.runTool(ctx, 'make_document', { kind: 'docx', title: 'Resep Cokelat Panas', content: '## Bahan\n- 250 ml susu\n- kayu manis secukupnya\n\n## Cara membuat\nPanaskan susu di atas api kecil, lalu masukkan bubuk kakao dan aduk sampai larut. Tambahkan kayu manis, gula secukupnya, dan sejumput garam. Aduk rata, tuang ke cangkir kesayangan, dan nikmati selagi hangat bersama orang tersayang di malam yang dingin.' });
+    assert.equal(made.ok, true);
+    const saved = await tools.runTool(ctx, 'save_to_box', {});
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.file.name, made.document.name);
+    assert.equal(saved.folder.name, 'Cocoa');
+    assert.match(saved.file.url, /^https:\/\/app\.box\.com\/file\/\d+$/);
+    assert.equal(saved.document.id, made.document.id);
+    assert.equal(state.files.length, 1);
+    const stored = (await import('../lib/store.mjs')).getDocument(sid, made.document.id);
+    assert.deepEqual([...state.files[0].bytes], [...stored.bytes], 'the uploaded bytes are the document bytes');
+    assert.equal(state.files[0].bytes.length, made.document.size);
+
+    // Another session's document id is not ours to upload.
+    const stranger = await tools.runTool({ ...ctx, sid: other }, 'save_to_box', { document_id: made.document.id });
+    assert.equal(stranger.ok, false);
+    assert.equal(stranger.code, 'not_found');
+    assert.equal(state.files.length, 1);
+
+    // A text note saved by id (an uploaded file) also goes up, and reads back through box_read.
+    const store2 = await import('../lib/store.mjs');
+    const note = store2.addDocument(sid, { kind: 'txt', title: 'Catatan', name: 'catatan-cokelat.txt', mime: 'text/plain', bytes: Buffer.from('Susu, kakao, dan kayu manis untuk Koko.\n'), source: 'uploaded', text: 'Susu, kakao, dan kayu manis untuk Koko.' });
+    const savedNote = await tools.runTool(ctx, 'save_to_box', { document_id: note.id });
+    assert.equal(savedNote.ok, true, JSON.stringify(savedNote));
+    assert.equal(savedNote.file.name, 'catatan-cokelat.txt');
+    assert.equal(state.files.length, 2);
+
+    // List the archive folder.
+    const listed = await tools.runTool(ctx, 'box_files', {});
+    assert.equal(listed.ok, true);
+    assert.equal(listed.scope, 'folder');
+    assert.equal(listed.count, 2);
+    assert.deepEqual(listed.files.map((f) => f.name).sort(), [made.document.name, 'catatan-cokelat.txt'].sort());
+    assert.ok(listed.files.every((f) => f.url && f.id && f.type === 'file'));
+
+    // Search the whole account.
+    const found = await tools.runTool(ctx, 'box_files', { query: 'catatan' });
+    assert.equal(found.ok, true);
+    assert.equal(found.scope, 'search');
+    assert.deepEqual(found.files.map((f) => f.name), ['catatan-cokelat.txt']);
+
+    // Read the Word file back from Box — the text inside is extracted again.
+    const read = await tools.runTool(ctx, 'box_read', { file_id: saved.file.id });
+    assert.equal(read.ok, true, JSON.stringify(read));
+    assert.equal(read.file.name, made.document.name);
+    assert.equal(read.file.kind, 'docx');
+    assert.match(read.text, /kayu manis/);
+    assert.equal(read.next_offset, null);
+    assert.equal(read.total_chars, read.text.length);
+
+    // Paging: a small limit leaves a next_offset.
+    assert.ok(read.total_chars > 200, 'the Word file has more than one page of text');
+    const first = await tools.runTool(ctx, 'box_read', { file_id: saved.file.id, limit: 200 });
+    assert.equal(first.ok, true);
+    assert.equal(first.text.length, 200);
+    assert.equal(first.next_offset, 200);
+    const rest = await tools.runTool(ctx, 'box_read', { file_id: saved.file.id, offset: 200, limit: 8000 });
+    assert.equal(rest.text.length, read.text.length - 200);
+    assert.equal(rest.next_offset, null);
+
+    // The plain text note reads as-is.
+    const noteRead = await tools.runTool(ctx, 'box_read', { file_id: savedNote.file.id });
+    assert.equal(noteRead.ok, true);
+    assert.equal(noteRead.file.kind, 'txt');
+    assert.match(noteRead.text, /kayu manis untuk Koko/);
+
+    // Errors: missing file, bad id, an unsupported type, an oversized file.
+    const missing = await tools.runTool(ctx, 'box_read', { file_id: '123456' });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.code, 'not_found');
+    assert.match(missing.error, /isn't in the Box archive/);
+    const badId = await tools.runTool(ctx, 'box_read', { file_id: '../sekali' });
+    assert.equal(badId.ok, false);
+    assert.equal(badId.code, 'bad_id');
+    state.files.push({ id: '888001', name: 'foto.png', parent: saved.folder.id, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]), modified_at: null });
+    const png = await tools.runTool({ ...ctx, lang: 'id' }, 'box_read', { file_id: '888001' });
+    assert.equal(png.ok, false);
+    assert.equal(png.code, 'upload_bad_type');
+    assert.match(png.error, /hanya bisa membaca file Word/);
+    state.files.push({ id: '888002', name: 'besar.pdf', parent: saved.folder.id, bytes: Buffer.alloc(10), modified_at: null, size: 9 * 1024 * 1024 });
+    const tooBig = await tools.runTool(ctx, 'box_read', { file_id: '888002' });
+    assert.equal(tooBig.ok, false);
+    assert.equal(tooBig.code, 'box_too_large');
+    assert.match(tooBig.error, /too large/);
+  } finally {
+    fs.writeFileSync(cfgPath, prevCfg);
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('tools: Box tools report a missing connector or a Box outage without throwing', async () => {
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  const ctx = { sid, lang: 'id', limiter: createLimiter(L) };
+  // No box connector in config.json (rest of the suite runs without one).
+  const noBox = await tools.runTool(ctx, 'save_to_box', {});
+  assert.equal(noBox.ok, false);
+  assert.equal(noBox.code, 'no_box');
+  assert.match(noBox.error, /arsip Box/);
+  assert.equal((await tools.runTool(ctx, 'box_files', {})).code, 'no_box');
+  assert.equal((await tools.runTool(ctx, 'box_read', { file_id: '1' })).code, 'no_box');
+
+  // Box reachable but failing: a 503 from the gateway becomes a friendly error.
+  const server = http.createServer((req, res) => {
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'box is taking a nap' } }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const cfgPath = path.join(TMP, 'config.json');
+  const prevCfg = fs.readFileSync(cfgPath, 'utf8');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api' }, box: { id: 'conn_down', provider: 'box', base_url: `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_down` } },
+    llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }],
+  }));
+  box.clearBoxCache();
+  try {
+    const made = await tools.runTool(ctx, 'make_document', { kind: 'pdf', title: 'Kabar', content: 'Halo dari Cocoa.' });
+    const down = await tools.runTool(ctx, 'save_to_box', { document_id: made.document.id });
+    assert.equal(down.ok, false);
+    assert.equal(down.code, 'box_down');
+    assert.match(down.error, /arsip Box-nya/);
+    const listDown = await tools.runTool(ctx, 'box_files', {});
+    assert.equal(listDown.ok, false);
+    assert.equal(listDown.code, 'box_down');
+  } finally {
+    fs.writeFileSync(cfgPath, prevCfg);
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('limits: Box saves, listings and reads have their own quotas', () => {
+  const limiter = createLimiter(mergeLimits(DEFAULT_LIMITS, { tools: { boxSessionDayMax: 1, boxGlobalDayMax: 10, boxListSessionDayMax: 1, boxListGlobalDayMax: 10, boxReadSessionDayMax: 1, boxReadGlobalDayMax: 10 } }));
+  assert.equal(limiter.tryTool('s1', 'box').ok, true);
+  assert.equal(limiter.tryTool('s1', 'box').ok, false);
+  assert.equal(limiter.tryTool('s1', 'boxlist').ok, true, 'listing does not eat the save quota');
+  assert.equal(limiter.tryTool('s1', 'boxlist').ok, false);
+  assert.equal(limiter.tryTool('s1', 'boxread').ok, true, 'nor the reading quota');
+  assert.equal(limiter.tryTool('s1', 'boxread').ok, false);
+  assert.equal(limiter.tryTool('s1', 'doc').ok, true, 'Box quotas do not consume documents or searches');
+  assert.equal(limiter.tryTool('s1', 'search').ok, true);
+  limiter.reset();
+  assert.equal(limiter.tryTool('s1', 'box').ok, true);
+});

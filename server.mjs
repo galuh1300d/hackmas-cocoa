@@ -268,6 +268,35 @@ function publicToolEvents(events) {
         error: r.error,
         code: r.code,
       };
+    else if (e.name === 'save_to_box')
+      safe.result = {
+        ok: r.ok,
+        file: r.file ? pick(r.file, ['id', 'name', 'size', 'url']) : null,
+        folder: r.folder ? pick(r.folder, ['id', 'name']) : null,
+        error: r.error,
+        code: r.code,
+      };
+    else if (e.name === 'box_files')
+      safe.result = {
+        ok: r.ok,
+        scope: r.scope,
+        folder: r.folder ? pick(r.folder, ['id', 'name']) : null,
+        query: r.query || null,
+        count: r.count || 0,
+        files: (r.files || []).slice(0, 10).map((x) => pick(x, ['id', 'type', 'name', 'size', 'url'])),
+        error: r.error,
+        code: r.code,
+      };
+    else if (e.name === 'box_read')
+      safe.result = {
+        ok: r.ok,
+        file: r.file ? pick(r.file, ['id', 'name', 'kind', 'size', 'chars']) : null,
+        offset: r.offset,
+        next_offset: r.next_offset,
+        total_chars: r.total_chars,
+        error: r.error,
+        code: r.code,
+      };
     else if (e.name === 'recall_memory')
       safe.result = {
         ok: r.ok,
