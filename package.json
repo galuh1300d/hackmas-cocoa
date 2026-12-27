@@ -1,14 +1,18 @@
 {
   "name": "cocoa",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Cocoa — a cozy personal agent that lives on a Fly.io Sprite and calls the world through Sprites connectors.",
+  "description": "Cocoa — the sweater that remembers you. A cozy personal agent on a Fly.io Sprite that knits memories and reminders into a living Christmas sweater.",
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "briefing": "node scripts/briefing.mjs"
+    "briefing": "node scripts/briefing.mjs",
+    "tick": "node lib/tick.mjs",
+    "test": "node --test scripts/test.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "mock": "MOCK_MODE=script node scripts/dev-mock-gateway.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   }
 }

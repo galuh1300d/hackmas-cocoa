@@ -1,5 +1,6 @@
 {
   "timezone": "Asia/Jakarta",
+  "ownerKey": "generate-a-long-random-string-for-the-owner-only-session",
   "connectors": {
     "llm": { "id": "conn_xxxx", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
     "exa": { "id": "conn_yyyy", "provider": "exa", "label": "Exa search" }

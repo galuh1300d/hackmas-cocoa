@@ -1,15 +1,22 @@
-// LOCAL DEVELOPMENT ONLY. Emulates the Sprites connector gateway on your laptop
-// so Cocoa can be tested before deploying to a Sprite. It reads provider keys
-// from the environment (e.g. `set -a; . ../coarena-chat/.env.local; set +a`)
-// and obviously never runs inside the Sprite.
+// LOCAL DEVELOPMENT / TESTS ONLY. Emulates the Sprites connector gateway on
+// your laptop so Cocoa can be tested before deploying to a Sprite.
 //
-//   MOCK_LLM_BASE=https://api.groq.com/openai/v1 MOCK_LLM_KEY=$GROQ_API_KEY \
+// Two modes:
+//   MOCK_MODE=proxy  (default) forwards to the real Groq / Exa APIs using keys
+//                    from the environment. Never runs inside the Sprite.
+//   MOCK_MODE=script fully offline, deterministic model + search replies for
+//                    tests and local previews. No keys, no network.
+//
+//   MOCK_MODE=proxy MOCK_LLM_BASE=https://api.groq.com/openai/v1 MOCK_LLM_KEY=$GROQ_API_KEY \
 //   MOCK_EXA_KEY=$EXA_API_KEY node scripts/dev-mock-gateway.mjs
+//   MOCK_MODE=script MOCK_PORT=9999 node scripts/dev-mock-gateway.mjs
 //
+// Fault injection (both modes): MOCK_FAIL_LLM=1 → LLM 503, MOCK_FAIL_EXA=1 → Exa 500.
 // Then start Cocoa with SPRITES_GATEWAY=http://127.0.0.1:9999/v1/gateway
 import http from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9999);
+const MODE = process.env.MOCK_MODE || 'proxy';
 const LLM_BASE = (process.env.MOCK_LLM_BASE || 'https://api.groq.com/openai/v1').replace(/\/+$/, '');
 const LLM_KEY = process.env.MOCK_LLM_KEY || '';
 const EXA_BASE = 'https://api.exa.ai';
@@ -24,25 +31,191 @@ async function proxy(res, url, headers, body) {
   res.end(text);
 }
 
+function send(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function isoWib(ms) {
+  return `${new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 19)}+07:00`;
+}
+
+/* ----------------------------- script mode ----------------------------- */
+
+let callSeq = 0;
+function toolCall(name, args) {
+  callSeq++;
+  return { id: `call_${callSeq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } };
+}
+
+function scriptCompletion(body) {
+  const messages = body.messages || [];
+  const system = String((messages.find((m) => m.role === 'system') || {}).content || '');
+  const id = /bahasa indonesia/i.test(system);
+  const last = messages[messages.length - 1] || {};
+  const toolNames = new Set((body.tools || []).map((t) => t.function && t.function.name));
+
+  if (last.role === 'tool') {
+    // Summarise the tool results from this turn (all tool messages after the last user message).
+    let start = messages.length - 1;
+    while (start > 0 && messages[start - 1].role === 'tool') start--;
+    const results = [];
+    for (let i = start; i < messages.length; i++) {
+      try {
+        results.push(JSON.parse(messages[i].content));
+      } catch {
+        /* ignore */
+      }
+    }
+    const parts = [];
+    for (const r of results) {
+      if (!r) continue;
+      if (r.saved && r.ok) parts.push(id ? `Sudah kucatat di memoriku: ${r.saved.text}.` : `Got it — I'll remember that: ${r.saved.text}.`);
+      if (r.reminder && r.ok) {
+        parts.push(
+          id
+            ? `Pengingat dipasang untuk ${r.when_local}. Kamu boleh menutup tab ini dan kembali nanti — aku menjaganya di Sprite-ku.`
+            : `Reminder set for ${r.when_local}. You can close this tab and come back — I'll keep it on my Sprite.`
+        );
+      }
+      if (Array.isArray(r.results)) {
+        if (r.results.length) {
+          const first = r.results[0];
+          parts.push(
+            id
+              ? `Ini yang kutemukan lewat Exa: ${first.title} (${first.url}).`
+              : `I found this via Exa: ${first.title} (${first.url}).`
+          );
+        } else {
+          parts.push(id ? 'Pencariannya tidak menemukan hasil yang berguna.' : "The search didn't turn up anything useful.");
+        }
+      }
+      if (r.ok === false && r.error) parts.push(String(r.error));
+    }
+    return { role: 'assistant', content: parts.join(' ') || (id ? 'Selesai!' : 'All done!') };
+  }
+
+  const text = String(last.content || '');
+  const lower = text.toLowerCase();
+  // The morning briefing prompt.
+  if (lower.includes('morning message')) {
+    return {
+      role: 'assistant',
+      content: id
+        ? 'Selamat pagi! ☕ Hari ini lembaran baru yang hangat — mulai dengan satu hal kecil yang ingin kamu selesaikan. Aku menyimpan semua pengingatmu dengan aman di Sprite-ku.'
+        : 'Good morning! ☕ A warm fresh page is waiting today — start with one small thing you truly want to finish. I am keeping all your reminders safe on my Sprite.',
+    };
+  }
+
+  const calls = [];
+  const isRecipe = /recipe|resep/.test(lower);
+  const wantsSearch = isRecipe || /web_search|search|berita|news|fly\.io|look up|cari tahu|carikan/.test(lower);
+  const wantsReminder = /remind|ingatkan|pengingat|reminder/.test(lower);
+  const secondsMatch = lower.match(/(\d+)\s*(seconds?|detik)/);
+  const minutesMatch = lower.match(/(\d+)\s*(minutes?|menit)/);
+  const wantsMemory = /remember|ingat|remember that/i.test(lower) && !/what do you remember|apa aja yang kamu ingat|apa yang kamu ingat/.test(lower);
+
+  if (wantsMemory && toolNames.has('remember')) {
+    let fact = text;
+    const m = text.match(/remember(?:\s+that|\s+ya)?[:,\s]+(.+?)(?:\.\s|$)/i);
+    if (m && m[1]) fact = m[1].trim();
+    if (/kayu manis/.test(lower) && /cokelat/.test(lower)) fact = id ? 'Suka kayu manis di cokelat panas.' : 'Likes cinnamon in their hot cocoa.';
+    calls.push(toolCall('remember', { fact: fact.slice(0, 200), category: /cinnamon|kayu manis|cocoa|cokelat|suka|like|favorite|favourite/.test(lower) ? 'preference' : 'other' }));
+  }
+  if (wantsReminder && toolNames.has('set_reminder')) {
+    let ms = 60 * 1000;
+    if (secondsMatch) ms = Number(secondsMatch[1]) * 1000;
+    else if (minutesMatch) ms = Number(minutesMatch[1]) * 60 * 1000;
+    if (/20\s*(seconds?|detik)/.test(lower)) ms = 20 * 1000;
+    const isStir = /stir|aduk/.test(lower);
+    const reminderText = isStir ? (id ? 'Aduk cokelat panasmu' : 'Stir your cocoa') : id ? text.replace(/^.*?(ingatkan|pengingat|reminder)[^a-z]*/i, '').slice(0, 120) || 'Pengingat' : text.slice(0, 120);
+    calls.push(toolCall('set_reminder', { text: reminderText, when_iso: isoWib(Date.now() + ms) }));
+  }
+  if (wantsSearch && toolNames.has('web_search')) {
+    const q = isRecipe ? (id ? 'resep cokelat panas kayu manis' : 'cozy hot cocoa recipe with cinnamon') : text.slice(0, 120);
+    calls.push(toolCall('web_search', { query: q, num_results: 3 }));
+  }
+  if (calls.length) return { role: 'assistant', content: '', tool_calls: calls };
+
+  if (id) {
+    return {
+      role: 'assistant',
+      content: 'Halo! Aku Cocoa, teman kecilmu di Sprite ini. Ceritakan sesuatu yang ingin kamu ingat, atau minta aku memasang pengingat — nanti aku rajut di sweater-ku. ☕',
+    };
+  }
+  return {
+    role: 'assistant',
+    content: 'Hi! I am Cocoa, your little companion on this Sprite. Tell me something worth remembering, or ask me for a reminder — I will knit it onto my sweater. ☕',
+  };
+}
+
+function scriptExa(sub, body) {
+  if (sub === 'search') {
+    const q = String(body.query || '');
+    if (/noresult|fail|kosong/.test(q.toLowerCase())) return { results: [] };
+    return {
+      results: [
+        {
+          title: 'Cozy Hot Cocoa Recipe with Cinnamon',
+          url: 'https://cocoa.example.com/recipes/cozy-hot-cocoa',
+          publishedDate: '2026-12-01',
+          text: 'Warm up with a rich hot cocoa: whisk cocoa powder with milk, add a cinnamon stick and a pinch of salt, then top with marshmallows.',
+        },
+        {
+          title: 'Sprites by Fly.io — docs',
+          url: 'https://fly.io/docs/sprites/',
+          publishedDate: null,
+          text: 'Sprites are persistent cloud computers that sleep when idle and wake on demand. Connectors attach credentials that never enter the Sprite.',
+        },
+      ],
+    };
+  }
+  const url = (body.urls && body.urls[0]) || 'https://cocoa.example.com/recipes/cozy-hot-cocoa';
+  return { results: [{ url, title: 'Cozy Hot Cocoa Recipe with Cinnamon', text: 'Warm up with a rich hot cocoa. Add a cinnamon stick and marshmallows.' }] };
+}
+
+/* -------------------------------- server ------------------------------- */
+
 http
   .createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
-    if (req.method === 'GET' && p === '/v1/gateway/list') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ connections: CONNECTIONS.connection, restricted: [], available: [] }));
-    }
+    if (req.method === 'GET' && p === '/v1/gateway/list') return send(res, 200, { connections: CONNECTIONS.connection, restricted: [], available: [] });
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks).toString('utf8');
+
     if (p.includes('/conn_mock_llm/')) {
+      if (process.env.MOCK_FAIL_LLM === '1') return send(res, 503, { error: { message: 'mock: model provider unavailable' } });
+      if (MODE === 'script') {
+        let body = {};
+        try {
+          body = JSON.parse(raw || '{}');
+        } catch {
+          /* ignore */
+        }
+        return send(res, 200, {
+          id: `mock-${Date.now()}`,
+          choices: [{ index: 0, message: scriptCompletion(body), finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        });
+      }
       return proxy(res, `${LLM_BASE}/chat/completions`, { authorization: `Bearer ${LLM_KEY}` }, raw);
     }
     if (p.includes('/conn_mock_exa/')) {
+      if (process.env.MOCK_FAIL_EXA === '1') return send(res, 500, { error: 'mock: search connector unavailable' });
       const sub = p.split('/conn_mock_exa/')[1] || 'search';
+      if (MODE === 'script') {
+        let body = {};
+        try {
+          body = JSON.parse(raw || '{}');
+        } catch {
+          /* ignore */
+        }
+        return send(res, 200, scriptExa(sub, body));
+      }
       return proxy(res, `${EXA_BASE}/${sub}`, { 'x-api-key': EXA_KEY }, raw);
     }
-    res.writeHead(404, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'mock gateway: no such connector' }));
+    send(res, 404, { error: 'mock gateway: no such connector' });
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`mock gateway on http://127.0.0.1:${PORT}`));
+  .listen(PORT, '127.0.0.1', () => console.log(`mock gateway (${MODE}) on http://127.0.0.1:${PORT}`));

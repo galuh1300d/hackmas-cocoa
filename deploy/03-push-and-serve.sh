@@ -21,23 +21,34 @@ fly sprites exec -s "$SPRITE" -- sh -lc "node -v && mkdir -p $APP_DIR/data"
 
 echo "→ pushing Cocoa's files…"
 fly sprites file push -s "$SPRITE" -p "$ROOT/server.mjs" "$ROOT/package.json" "$ROOT/README.md" "$APP_DIR/"
-fly sprites file push -s "$SPRITE" -r -p "$ROOT/lib" "$ROOT/scripts" "$ROOT/public" "$APP_DIR/"
+fly sprites file push -s "$SPRITE" -r -p "$ROOT/lib" "$ROOT/scripts" "$ROOT/public" "$ROOT/demo" "$APP_DIR/"
 
-echo "→ writing data/config.json (connector ids + model only, zero secrets)…"
+echo "→ writing data/config.json (connector ids + model + owner key; API keys never live here)…"
 python3 - "$STATE/connectors.json" "$STATE/config.json" <<'PY'
-import json, sys
+import json, os, secrets, sys
 conns = json.load(open(sys.argv[1]))
 llm, exa = conns["llm"], conns["exa"]
+prev = {}
+try:
+    prev = json.load(open(sys.argv[2]))
+except Exception:
+    pass
+# The owner key only gates the owner's private session (briefing + imported v1
+# data). It is not an API key: no provider credential is ever stored here.
+owner_key = prev.get("ownerKey") or os.environ.get("COCOA_OWNER_KEY") or secrets.token_hex(24)
 cfg = {
     "timezone": "Asia/Jakarta",
+    "ownerKey": owner_key,
     "connectors": {
         "llm": {"id": llm["id"], "provider": llm.get("provider") or "custom_api", "label": "Groq gpt-oss-120b"},
         "exa": {"id": exa["id"], "provider": exa.get("provider") or "exa", "label": "Exa search"},
     },
     "llm": [{"name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low"}],
 }
+if isinstance(prev.get("limits"), dict):
+    cfg["limits"] = prev["limits"]
 json.dump(cfg, open(sys.argv[2], "w"), indent=2)
-print(open(sys.argv[2]).read())
+print("  config written; owner key:", "kept from previous config" if prev.get("ownerKey") else "newly generated — open https://<sprite-url>/?owner=<ownerKey> once to enter the owner session")
 PY
 fly sprites file push -s "$SPRITE" -p "$STATE/config.json" "$APP_DIR/data/config.json"
 

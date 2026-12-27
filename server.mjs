@@ -1,6 +1,6 @@
-// Cocoa — the Sprite-side server. Zero dependencies: Node's http module,
-// static files from public/, JSON APIs, and a 15-second heartbeat that fires
-// reminders into the inbox.
+// Cocoa — the Sprite-side server. Zero npm dependencies: Node's http module,
+// node:sqlite on the Sprite's disk, static files from public/, JSON APIs, and a
+// 15-second heartbeat that fires due reminders into each session's inbox.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,21 +8,34 @@ import { ROOT, loadConfig } from './lib/config.mjs';
 import { gatewayList } from './lib/gateway.mjs';
 import { runAgent } from './lib/agent.mjs';
 import { tick } from './lib/tick.mjs';
+import { createLimiter } from './lib/limits.mjs';
+import { providerSummary } from './lib/status.mjs';
+import { demoKindForText, DEMO, sampleBriefing, msg, formatWhen, isBriefingForToday } from './lib/i18n.mjs';
+import * as store from './lib/store.mjs';
 import {
-  listMemory,
-  addMemory,
-  removeMemory,
-  upcomingReminders,
-  addReminder,
-  removeReminder,
-  getBriefing,
-  listInbox,
-  formatWhen,
-} from './lib/store.mjs';
+  parseCookies,
+  sessionCookie,
+  resumeSession,
+  createGuest,
+  pruneSessions,
+  setLang,
+  ownerSession,
+  isOwnerKey,
+  COOKIE,
+} from './lib/sessions.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_DIR = path.join(ROOT, 'public');
+const MEDIA_DIR = path.join(ROOT, 'demo');
 const STARTED = new Date().toISOString();
+
+const bootConfig = loadConfig();
+const limiter = createLimiter(bootConfig.limits);
+try {
+  pruneSessions(bootConfig.limits);
+} catch (err) {
+  console.error('session prune failed:', err.message);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -30,28 +43,35 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
+  '.mp4': 'video/mp4',
 };
 
-function json(res, status, payload) {
-  const body = JSON.stringify(payload);
+const HTML_CSP =
+  "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+function json(res, status, payload, extra = {}) {
+  if (res.headersSent) return res.end();
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    ...extra,
   });
-  res.end(body);
+  res.end(JSON.stringify(payload));
 }
 
-function readBody(req, limit = 2_000_000) {
+function readBody(req, limit = 64_000) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        reject(Object.assign(new Error('body terlalu besar'), { status: 413 }));
+        reject(Object.assign(new Error('request body too large'), { status: 413, code: 'too_large' }));
         req.destroy();
         return;
       }
@@ -62,31 +82,152 @@ function readBody(req, limit = 2_000_000) {
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
-        reject(Object.assign(new Error('JSON tidak valid'), { status: 400 }));
+        reject(Object.assign(new Error('request body is not valid JSON'), { status: 400, code: 'bad_json' }));
       }
     });
     req.on('error', reject);
   });
 }
 
-function serveStatic(res, relPath) {
-  const safe = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-  const target = path.join(PUBLIC_DIR, safe === '/' || safe === '\\' ? 'index.html' : safe);
-  if (!target.startsWith(PUBLIC_DIR)) return json(res, 403, { error: 'forbidden' });
-  let file = target;
-  try {
-    if (fs.statSync(target).isDirectory()) file = path.join(target, 'index.html');
-  } catch {
-    return json(res, 404, { error: 'not found' });
-  }
+function serveFile(res, file, { headers = {} } = {}) {
   fs.readFile(file, (err, buf) => {
     if (err) return json(res, 404, { error: 'not found' });
     res.writeHead(200, {
-      'content-type': MIME[path.extname(file)] || 'application/octet-stream',
+      'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
       'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      ...headers,
     });
     res.end(buf);
   });
+}
+
+function serveStatic(res, relPath, method) {
+  const safe = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+  const target = path.join(PUBLIC_DIR, safe === '/' || safe === '\\' ? 'index.html' : safe);
+  if (!target.startsWith(PUBLIC_DIR)) return json(res, 403, { error: 'forbidden' });
+  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) return json(res, 404, { error: 'not found' });
+  if (method === 'HEAD') {
+    res.writeHead(200, { 'content-type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream' });
+    return res.end();
+  }
+  const headers = path.extname(target) === '.html' ? { 'content-security-policy': HTML_CSP, 'referrer-policy': 'no-referrer' } : {};
+  serveFile(res, target, { headers });
+}
+
+/** Serve the recorded demo video / stills (also the fallback when a provider is down). */
+function serveMedia(req, res, name) {
+  const clean = path.basename(decodeURIComponent(name || ''));
+  if (!['cocoa-demo.mp4', 'screenshot.jpg', 'reminder-fired.jpg', 'mobile.jpg'].includes(clean)) return json(res, 404, { error: 'not found' });
+  const file = path.join(MEDIA_DIR, clean);
+  if (!fs.existsSync(file)) return json(res, 404, { error: 'not found' });
+  const stat = fs.statSync(file);
+  const type = MIME[path.extname(clean).toLowerCase()] || 'application/octet-stream';
+  const range = req.headers.range;
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range));
+    if (m) {
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
+      if (start <= end && start < stat.size) {
+        res.writeHead(206, {
+          'content-type': type,
+          'content-range': `bytes ${start}-${end}/${stat.size}`,
+          'accept-ranges': 'bytes',
+          'content-length': end - start + 1,
+          'cache-control': 'public, max-age=300',
+        });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+    }
+  }
+  res.writeHead(200, { 'content-type': type, 'content-length': stat.size, 'accept-ranges': 'bytes', 'cache-control': 'public, max-age=300' });
+  fs.createReadStream(file).pipe(res);
+}
+
+/* ------------------------------ sessions ------------------------------ */
+
+function pickSession(req, res, cfg, { fresh = false } = {}) {
+  const cookies = parseCookies(req);
+  let s = fresh ? null : resumeSession(cookies[COOKIE], cfg.limits);
+  if (!s) {
+    try {
+      pruneSessions(cfg.limits);
+    } catch {
+      /* prune is best effort */
+    }
+    s = createGuest(cfg.limits);
+  }
+  const maxAge = s.kind === 'owner' ? cfg.limits.sessions.ownerTtlDays * 86400 : cfg.limits.sessions.guestTtlHours * 3600;
+  res.setHeader('set-cookie', sessionCookie(req, s.id, maxAge));
+  return s;
+}
+
+function buildState(s) {
+  const now = new Date();
+  const lang = s.lang;
+  const memory = store.listMemory(s.id);
+  const reminders = store.listReminders(s.id).map((r) => ({ ...r, whenLocal: formatWhen(r.when, lang) }));
+  const fired = store.listRecentlyFired(s.id, now).map((r) => ({
+    ...r,
+    whenLocal: formatWhen(r.when, lang, { seconds: true }),
+    firedAtLocal: formatWhen(r.firedAt, lang),
+  }));
+  const inbox = store.listInbox(s.id);
+  const stitches = store.listStitches(s.id);
+  const real = s.kind === 'owner' ? store.getBriefing(s.id) : null;
+  const briefing = real && isBriefingForToday(real, now) ? { ...real, real: true } : null;
+  const sample = s.kind === 'owner' ? null : sampleBriefing(lang);
+  return {
+    now: now.toISOString(),
+    session: { kind: s.kind, lang, expiresAt: s.expiresAt },
+    demo: { knit: DEMO.knit[lang], recipe: DEMO.recipe[lang] },
+    memory: memory.map((m) => ({ id: m.id, text: m.text, category: m.category, at: m.at, demo: m.demo })),
+    reminders,
+    fired,
+    inbox,
+    stitches,
+    briefing,
+    sample,
+  };
+}
+
+function pick(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj && obj[k] !== undefined) out[k] = obj[k];
+  return out;
+}
+
+/** Trim tool payloads before sending them to the browser (no raw payloads). */
+function publicToolEvents(events) {
+  return (events || []).map((e) => {
+    const r = e.result || {};
+    const ok = r.ok !== false;
+    const safe = { name: e.name, ok, args: e.args || {} };
+    if (e.name === 'remember') safe.result = { ok: r.ok, saved: r.saved ? pick(r.saved, ['id', 'text', 'category', 'at']) : null, duplicate: Boolean(r.duplicate), error: r.error };
+    else if (e.name === 'set_reminder') safe.result = { ok: r.ok, reminder: r.reminder ? pick(r.reminder, ['id', 'text', 'when', 'at', 'demo']) : null, when_local: r.when_local, error: r.error };
+    else if (e.name === 'web_search') safe.result = { ok: r.ok, query: r.query, results: (r.results || []).slice(0, 3).map((x) => pick(x, ['title', 'url', 'snippet'])), error: r.error, code: r.code };
+    else if (e.name === 'read_page') safe.result = { ok: r.ok, url: r.url, title: r.title, error: r.error, code: r.code };
+    else if (e.name === 'list_reminders') safe.result = { ok: r.ok, count: (r.reminders || []).length };
+    else if (e.name === 'forget') safe.result = { ok: r.ok, removed: r.removed };
+    else safe.result = { ok: r.ok, error: r.error };
+    return safe;
+  });
+}
+
+function sanitizeHistory(input, limits) {
+  const arr = Array.isArray(input) ? input : [];
+  const out = [];
+  let total = 0;
+  for (const m of arr.slice(-limits.chat.maxHistoryItems)) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
+    const content = m.content.trim().slice(0, limits.chat.maxMessageChars);
+    if (!content) continue;
+    if (out.length >= limits.chat.maxHistoryItems || total + content.length > limits.chat.maxHistoryChars) continue;
+    total += content.length;
+    out.push({ role: m.role, content });
+  }
+  return out;
 }
 
 async function connectorStatus() {
@@ -123,10 +264,13 @@ async function connectorStatus() {
   };
 }
 
+/* -------------------------------- routes ------------------------------- */
+
 async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   const method = req.method || 'GET';
+  const cfg = loadConfig();
 
   if (method === 'GET' && p === '/api/health') {
     let status;
@@ -135,99 +279,192 @@ async function route(req, res) {
     } catch (err) {
       status = { gateway: 'error', gatewayError: err.message, connectors: [], llm: [] };
     }
-    return json(res, 200, { ok: true, startedAt: STARTED, now: new Date().toISOString(), ...status });
-  }
-
-  if (method === 'GET' && p === '/api/state') {
-    const memory = listMemory();
-    const reminders = upcomingReminders().map((r) => ({ ...r, when_local: formatWhen(r.when) }));
     return json(res, 200, {
+      ok: true,
+      process: 'up',
+      startedAt: STARTED,
       now: new Date().toISOString(),
-      memory,
-      reminders,
-      briefing: getBriefing(),
-      inbox: listInbox(),
+      ...status,
+      provider: providerSummary(),
     });
   }
 
-  if (method === 'POST' && p === '/api/chat') {
-    const body = await readBody(req);
-    const text = String(body.text || '').trim().slice(0, 6000);
-    if (!text) return json(res, 400, { error: 'Pesan kosong.' });
-    const history = Array.isArray(body.history)
-      ? body.history
-          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-          .slice(-12)
-          .map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }))
-      : [];
-    const events = [];
-    try {
-      const out = await runAgent({
-        history,
-        userText: text,
-        onEvent: (ev) => events.push(ev),
-      });
-      return json(res, 200, { reply: out.text, toolEvents: out.toolEvents, provider: out.provider, model: out.model, usage: out.usage });
-    } catch (err) {
-      return json(res, err.status || 500, { error: err.message, events });
+  // Owner entry: /?owner=<ownerKey> sets the owner cookie once and redirects.
+  if (method === 'GET' && (p === '/' || p === '/index.html') && url.searchParams.has('owner')) {
+    if (isOwnerKey(cfg, url.searchParams.get('owner'))) {
+      const owner = ownerSession();
+      res.setHeader('set-cookie', sessionCookie(req, owner.id, cfg.limits.sessions.ownerTtlDays * 86400));
+      res.writeHead(302, { location: '/', 'cache-control': 'no-store' });
+      return res.end();
     }
+    return json(res, 403, { error: 'invalid owner key' });
   }
 
-  if (method === 'POST' && p === '/api/memory') {
-    const body = await readBody(req);
-    if (body.fact) {
-      const item = addMemory(body.fact, body.category);
-      return json(res, 200, { ok: true, item });
+  if (method === 'GET' && p.startsWith('/media/')) return serveMedia(req, res, p.slice('/media/'.length));
+
+  if (p.startsWith('/api/')) {
+    /* ------------------------------ state ------------------------------ */
+    if (method === 'GET' && p === '/api/state') {
+      const s = pickSession(req, res, cfg);
+      return json(res, 200, buildState(s));
     }
-    return json(res, 400, { error: 'fact wajib.' });
-  }
 
-  if (method === 'DELETE' && p.startsWith('/api/memory/')) {
-    const id = decodeURIComponent(p.slice('/api/memory/'.length));
-    return json(res, 200, { ok: true, removed: removeMemory(id) });
-  }
-
-  if (method === 'POST' && p === '/api/reminders') {
-    const body = await readBody(req);
-    try {
-      const item = addReminder(body.text, body.when);
-      return json(res, 200, { ok: true, item: { ...item, when_local: formatWhen(item.when) } });
-    } catch (err) {
-      return json(res, 400, { error: err.message });
+    if (method === 'POST' && p === '/api/lang') {
+      const s = pickSession(req, res, cfg);
+      const body = await readBody(req, 4000);
+      const lang = setLang(s.id, body.lang);
+      if (!lang) return json(res, 400, { error: msg('langInvalid', s.lang), code: 'lang_invalid' });
+      return json(res, 200, { ok: true, lang });
     }
+
+    if (method === 'POST' && p === '/api/owner') {
+      const body = await readBody(req, 4000);
+      if (!isOwnerKey(cfg, body.key)) return json(res, 403, { error: 'invalid owner key' });
+      const owner = ownerSession();
+      res.setHeader('set-cookie', sessionCookie(req, owner.id, cfg.limits.sessions.ownerTtlDays * 86400));
+      return json(res, 200, { ok: true });
+    }
+
+    /* ------------------------------- chat ------------------------------ */
+    if (method === 'POST' && p === '/api/chat') {
+      const s = pickSession(req, res, cfg);
+      let body;
+      try {
+        body = await readBody(req, 64_000);
+      } catch (err) {
+        return json(res, err.status || 400, { error: msg(err.code === 'too_large' ? 'bodyTooLarge' : 'badJson', s.lang), code: err.code });
+      }
+      const text = String(body.text || '').trim();
+      if (!text) return json(res, 400, { error: msg('emptyMessage', s.lang), code: 'empty' });
+      if (text.length > cfg.limits.chat.maxMessageChars) {
+        return json(res, 413, { error: msg('messageTooLong', s.lang), code: 'too_long' });
+      }
+      const history = sanitizeHistory(body.history, cfg.limits);
+      const demo = demoKindForText(text);
+
+      const lease = limiter.tryChat(s.id);
+      if (!lease.ok) {
+        const friendly = lease.reason === 'busy' ? msg('busy', s.lang) : msg('rateLimited', s.lang, lease.retryAfterSec || 60);
+        const headers = lease.retryAfterSec ? { 'retry-after': String(lease.retryAfterSec) } : {};
+        return json(res, 429, { error: friendly, code: lease.reason, retryAfterSec: lease.retryAfterSec || null }, headers);
+      }
+      try {
+        // One-click demo: if the memory and the bell already exist, do not pay for another turn.
+        if (demo === 'knit' && store.hasDemoKnit(s.id).complete) {
+          return json(res, 200, { reply: msg('alreadyKnitted', s.lang), toolEvents: [], demo, cached: true, lang: s.lang });
+        }
+        const out = await runAgent({ sid: s.id, lang: s.lang, history, userText: text, limiter, demo });
+        if (demo) {
+          const ids = [];
+          for (const t of out.toolEvents) {
+            const r = t.result || {};
+            if (t.name === 'remember' && r.ok && r.saved && r.saved.id) ids.push(r.saved.id);
+            if (t.name === 'set_reminder' && r.ok && r.reminder && r.reminder.id) ids.push(r.reminder.id);
+          }
+          if (ids.length) store.markDemo(s.id, ids);
+        }
+        return json(res, 200, {
+          reply: out.text,
+          toolEvents: publicToolEvents(out.toolEvents),
+          provider: out.provider,
+          model: out.model,
+          demo,
+          lang: s.lang,
+        });
+      } catch (err) {
+        const providerProblem = err.code === 'provider_down' || err.code === 'not_configured' || err.status === 502 || err.status === 504;
+        console.error('[chat] failed:', err.message);
+        if (providerProblem) {
+          return json(res, 502, { error: msg('providerDown', s.lang), code: 'provider_down', detail: err.message.slice(0, 200) });
+        }
+        return json(res, 500, { error: msg('internal', s.lang), code: 'internal' });
+      } finally {
+        lease.release();
+      }
+    }
+
+    /* ----------------------------- memory ------------------------------ */
+    if (method === 'POST' && p === '/api/memory') {
+      const s = pickSession(req, res, cfg);
+      let body;
+      try {
+        body = await readBody(req, 8000);
+      } catch (err) {
+        return json(res, err.status || 400, { error: msg('badJson', s.lang) });
+      }
+      try {
+        const item = store.addMemory(s.id, body.fact, body.category);
+        return json(res, 200, { ok: true, item });
+      } catch (err) {
+        return json(res, 400, { error: msg('factRequired', s.lang), code: err.code });
+      }
+    }
+    if (method === 'DELETE' && p.startsWith('/api/memory/')) {
+      const s = pickSession(req, res, cfg);
+      const id = decodeURIComponent(p.slice('/api/memory/'.length));
+      return json(res, 200, { ok: true, removed: store.removeMemory(s.id, id) });
+    }
+
+    /* ---------------------------- reminders ---------------------------- */
+    if (method === 'POST' && p === '/api/reminders') {
+      const s = pickSession(req, res, cfg);
+      let body;
+      try {
+        body = await readBody(req, 8000);
+      } catch (err) {
+        return json(res, err.status || 400, { error: msg('badJson', s.lang) });
+      }
+      try {
+        const item = store.addReminder(s.id, body.text, body.when);
+        return json(res, 200, { ok: true, item: { ...item, whenLocal: formatWhen(item.when, s.lang, { seconds: true }) } });
+      } catch (err) {
+        const map = { text_required: 'reminderTextRequired', when_invalid: 'reminderWhenInvalid', when_past: 'reminderWhenPast' };
+        return json(res, 400, { error: msg(map[err.code] || 'internal', s.lang), code: err.code });
+      }
+    }
+    if (method === 'DELETE' && p.startsWith('/api/reminders/')) {
+      const s = pickSession(req, res, cfg);
+      const id = decodeURIComponent(p.slice('/api/reminders/'.length));
+      return json(res, 200, { ok: true, removed: store.removeReminder(s.id, id) });
+    }
+
+    /* ------------------------- inbox + reset --------------------------- */
+    if (method === 'POST' && p === '/api/inbox/ack') {
+      const s = pickSession(req, res, cfg);
+      const body = await readBody(req, 8000);
+      return json(res, 200, { ok: true, acked: store.ackInbox(s.id, body.ids) });
+    }
+
+    if (method === 'POST' && p === '/api/reset') {
+      const s = pickSession(req, res, cfg);
+      return json(res, 200, { ok: true, counts: store.resetSession(s.id) });
+    }
+
+    return json(res, 404, { error: 'not found' });
   }
 
-  if (method === 'DELETE' && p.startsWith('/api/reminders/')) {
-    const id = decodeURIComponent(p.slice('/api/reminders/'.length));
-    return json(res, 200, { ok: true, removed: removeReminder(id) });
-  }
-
-  if (p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
-  if (method === 'GET' || method === 'HEAD') return serveStatic(res, p);
+  if (method === 'GET' || method === 'HEAD') return serveStatic(res, p, method);
   return json(res, 405, { error: 'method not allowed' });
 }
 
 const server = http.createServer((req, res) => {
   route(req, res).catch((err) => {
-    if (!res.headersSent) json(res, err.status || 500, { error: err.message || 'internal error' });
+    console.error('[http] error:', err && err.stack ? err.stack : err);
+    if (!res.headersSent) json(res, err.status || 500, { error: 'internal error' });
     else res.end();
   });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Cocoa is awake on :${PORT} (started ${STARTED})`);
-  // Heartbeat: fire due reminders even when nobody is chatting.
-  try {
-    tick();
-  } catch (err) {
-    console.error('tick failed:', err.message);
-  }
-  setInterval(() => {
+  const beat = () => {
     try {
       const fired = tick();
       if (fired.length) console.log(`fired ${fired.length} reminder(s)`);
     } catch (err) {
       console.error('tick failed:', err.message);
     }
-  }, 15_000);
+  };
+  beat();
+  setInterval(beat, 15_000);
 });

@@ -1,421 +1,1095 @@
-// Cocoa — front-end. Tiny vanilla JS app: chat, memory wall, reminders, and
-// the morning briefing, talking to the server that lives on the Sprite.
+// Cocoa — the living sweater front-end. Zero dependencies; plain ES module.
+// The sweater only changes when the server confirms something really happened:
+// patches are rendered from the session's stitches/memory/reminders/fired rows
+// in SQLite on the Sprite.
 
 const $ = (id) => document.getElementById(id);
-const TZ = 'Asia/Jakarta';
-const STORE_KEY = 'cocoa.v1.messages';
-const SEEN_KEY = 'cocoa.v1.seenInbox';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const els = {
-  messages: $('messages'),
-  composer: $('composer'),
-  input: $('input'),
-  send: $('send'),
-  briefing: $('briefing'),
-  chips: $('chips'),
-  memoryList: $('memory-list'),
-  memoryForm: $('memory-form'),
-  memoryInput: $('memory-input'),
-  reminderList: $('reminder-list'),
-  reminderForm: $('reminder-form'),
-  reminderInput: $('reminder-input'),
-  reminderWhen: $('reminder-when'),
+/* --------------------------------- copy -------------------------------- */
+
+const T = {
+  en: {
+    tagline: 'Your cozy AI companion on her own Fly.io Sprite',
+    repo: 'Code & demo',
+    openTitle: 'The sweater that remembers you.',
+    openSub:
+      'Cocoa lives on her own Fly.io Sprite. Tell her something worth keeping and she knits it into a gloriously ugly Christmas sweater — every memory a stitch, every reminder a bell. Close the tab: the Sprite keeps your reminder.',
+    btnKnit: '🧶 Knit my first reminder',
+    btnKnitting: '🧶 Knitting…',
+    btnKnitDone: '✓ Reminder knitted',
+    btnRecipe: '🔎 Find a cocoa recipe',
+    btnRecipeBusy: '🔎 Searching via Exa…',
+    btnRecipeRetry: '🔁 Retry the search',
+    willSendKnit: (x) => `Cocoa will receive: “${x}”`,
+    willSendRecipe: (x) => `Next, one click: “${x}”`,
+    openAlt: '…or just say hi to Cocoa below.',
+    inputPlaceholder: 'Tell Cocoa something worth remembering…',
+    send: 'Send',
+    hint: 'Cocoa checks her Sprite every 15 s while she is awake, and a 5-minute Sprites automation checks while she sleeps — a reminder can arrive a little late.',
+    stageEmpty: 'Every memory knits a stitch. Every reminder gets a bell.',
+    stageFired: 'Delivered to your inbox. The bell and marshmallows stay on her sweater.',
+    countdown: (time, text) => `⏰ ${text} in ${time}`,
+    countdownSoft: 'You can close this tab and come back.',
+    waiting: '⏰ Due now — waiting for Cocoa’s heartbeat to deliver it…',
+    waitingSoft: 'Her Sprite checks every 15 s while awake; a 5-minute automation covers her sleep.',
+    deliveredNote: (when) => `arrived in your inbox at ${when} — while you were away.`,
+    timeToStir: 'Time to stir!',
+    thinking: 'Cocoa is thinking…',
+    stillThinking: 'Still thinking — she may be calling a tool…',
+    genericReply:
+      'Cocoa finished her turn, but the reply arrived in an unreadable form so it is not shown here. Anything she saved is already on your sweater.',
+    networkError: 'Cocoa could not be reached just now. Check your connection and try again.',
+    retry: 'Try again',
+    watchVideo: 'Watch the demo video',
+    reset: 'Start over',
+    resetConfirm: 'Clear this browser’s session — memories, reminders and all patches on the sweater?',
+    footerNote:
+      'Demo sessions live in this browser only and expire after 24 hours of inactivity — one browser, one sweater. Nothing here is shared with other visitors.',
+    videoLink: 'Watch the 36s demo',
+    about1h: '🧶 A Sprite with a wardrobe',
+    about1p:
+      "Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.",
+    about2h: '🔑 Keys stay in Fly',
+    about2p:
+      'Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts and upcoming reminders are sent to the model provider, and search queries to Exa — nothing else.',
+    chipRemember: '🧠 remembered',
+    chipRememberDup: '🧠 already in memory',
+    chipRememberFail: '🧠 not saved',
+    chipReminder: '⏰ reminder set',
+    chipReminderDup: '⏰ already set',
+    chipReminderFail: '⏰ not set',
+    chipSearch: (n) => `🔎 Exa · ${n} source${n === 1 ? '' : 's'}`,
+    chipSearchEmpty: '🔎 no results',
+    chipSearchFail: '🔎 search failed',
+    chipRead: '📖 page read',
+    chipReadFail: '📖 page not read',
+    chipForget: '🧽 forgot',
+    chipForgetFail: '🧽 nothing forgotten',
+    chipList: (n) => `⏰ ${n} reminder${n === 1 ? '' : 's'}`,
+    foundViaExa: 'Found via Exa',
+    popMemory: '🧠 Cinnamon stick — a memory',
+    popReminder: '⏰ Bell — a reminder',
+    popFired: '🔔 Bell — delivered',
+    popSearch: '⭐ Star — found via Exa',
+    popBriefing: '☀️ Sunrise — morning briefing',
+    popEmptySearch: 'No star yet — ask Cocoa to find something.',
+    popEmptyBriefing: 'No briefing yet — it arrives at 07:00 UTC+7.',
+    savedAt: 'Saved',
+    scheduledFor: 'Scheduled for',
+    dueAt: 'Due',
+    deliveredAt: 'Arrived in inbox',
+    searchedAt: 'Searched',
+    writtenAt: 'Written',
+    fromDemo: 'from the one-click demo',
+    close: 'Close',
+    whoCocoa: '☕ Cocoa',
+    whoReminder: '⏰ Reminder',
+    briefingLabel: 'Morning briefing',
+    briefingMeta: (when) => `Written by Cocoa on her Sprite · ${when}`,
+    welcomeBack: 'Welcome back! Your sweater is exactly as you left it — I restored every patch from the disk on my Sprite.',
+    ariaMemory: 'Memory patch: cinnamon stick in the mug. Open the evidence.',
+    ariaReminder: 'Reminder patch: bell. Open the evidence.',
+    ariaFired: 'Delivered reminder patch: marshmallows. Open the evidence.',
+    ariaSearch: 'Search patch: star. Open the evidence.',
+    ariaBriefing: 'Morning briefing patch: sunrise. Open the evidence.',
+    reminderSent: 'Reminder welcomed onto the sweater.',
+  },
+  id: {
+    tagline: 'Teman AI hangatmu, tinggal di Sprite Fly.io miliknya sendiri',
+    repo: 'Kode & demo',
+    openTitle: 'Sweater yang mengingatmu.',
+    openSub:
+      'Cocoa tinggal di Sprite Fly.io miliknya sendiri. Ceritakan sesuatu yang layak diingat, dan dia merajutnya ke sweater Natal yang norak dan hangat — tiap ingatan jadi motif, tiap pengingat dapat lonceng. Tutup tab-nya: Sprite-nya tetap menjaga pengingatmu.',
+    btnKnit: '🧶 Rajut pengingat pertamaku',
+    btnKnitting: '🧶 Sedang merajut…',
+    btnKnitDone: '✓ Pengingat sudah dirajut',
+    btnRecipe: '🔎 Cari resep cokelat panas',
+    btnRecipeBusy: '🔎 Mencari lewat Exa…',
+    btnRecipeRetry: '🔁 Coba cari lagi',
+    willSendKnit: (x) => `Cocoa akan menerima: “${x}”`,
+    willSendRecipe: (x) => `Satu klik lagi: “${x}”`,
+    openAlt: '…atau sapa Cocoa langsung di bawah.',
+    inputPlaceholder: 'Ceritakan sesuatu yang layak diingat…',
+    send: 'Kirim',
+    hint: 'Cocoa memeriksa Sprite-nya tiap 15 detik saat terjaga, dan automasi Sprites tiap 5 menit saat dia tidur — pengingat bisa datang sedikit terlambat.',
+    stageEmpty: 'Tiap ingatan merajut satu motif. Tiap pengingat mendapat lonceng.',
+    stageFired: 'Sudah masuk inbox-mu. Lonceng dan marshmallow-nya tetap di sweater-nya.',
+    countdown: (time, text) => `⏰ ${text} dalam ${time}`,
+    countdownSoft: 'Kamu boleh menutup tab ini dan kembali nanti.',
+    waiting: '⏰ Sudah waktunya — menunggu heartbeat Cocoa mengantarkannya…',
+    waitingSoft: 'Sprite-nya memeriksa tiap 15 detik saat terjaga; automasi 5 menit menjaganya saat tidur.',
+    deliveredNote: (when) => `masuk ke inbox-mu pukul ${when} — saat kamu sedang pergi.`,
+    timeToStir: 'Waktunya mengaduk!',
+    thinking: 'Cocoa sedang berpikir…',
+    stillThinking: 'Masih berpikir — mungkin dia sedang memanggil sebuah tool…',
+    genericReply:
+      'Cocoa menyelesaikan gilirannya, tapi balasannya datang dalam bentuk yang tidak terbaca jadi tidak ditampilkan di sini. Apa pun yang sudah dia simpan sudah ada di sweater-mu.',
+    networkError: 'Cocoa tidak bisa dihubungi barusan. Periksa koneksimu lalu coba lagi.',
+    retry: 'Coba lagi',
+    watchVideo: 'Tonton video demo',
+    reset: 'Mulai ulang',
+    resetConfirm: 'Hapus sesi browser ini — ingatan, pengingat, dan semua motif di sweater?',
+    footerNote:
+      'Sesi demo hanya hidup di browser ini dan berakhir setelah 24 jam tanpa aktivitas — satu browser, satu sweater. Tidak ada yang dibagikan ke pengunjung lain.',
+    videoLink: 'Tonton demo 36 detik',
+    about1h: '🧶 Sprite dengan lemari pakaian',
+    about1p:
+      'Cocoa berjalan di Sprite Fly.io miliknya sendiri: komputer Linux mungil yang tidur saat sepi dan bangun saat dipanggil. Ingatan, pengingat, dan motif sweater-nya tersimpan di SQLite pada disk Sprite, jadi tetap ada setelah restart dan tab ditutup.',
+    about2h: '🔑 Kunci tetap di Fly',
+    about2p:
+      'Kunci API model dan pencarian tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, dan pengingat mendatang dikirim ke provider model, dan kueri pencarian ke Exa — tidak ada yang lain.',
+    chipRemember: '🧠 diingat',
+    chipRememberDup: '🧠 sudah ada di ingatan',
+    chipRememberFail: '🧠 gagal disimpan',
+    chipReminder: '⏰ pengingat dipasang',
+    chipReminderDup: '⏰ sudah dipasang',
+    chipReminderFail: '⏰ gagal dipasang',
+    chipSearch: (n) => `🔎 Exa · ${n} sumber`,
+    chipSearchEmpty: '🔎 tidak ada hasil',
+    chipSearchFail: '🔎 pencarian gagal',
+    chipRead: '📖 halaman dibaca',
+    chipReadFail: '📖 halaman gagal dibaca',
+    chipForget: '🧽 dilupakan',
+    chipForgetFail: '🧽 tidak ada yang dilupakan',
+    chipList: (n) => `⏰ ${n} pengingat`,
+    foundViaExa: 'Ditemukan lewat Exa',
+    popMemory: '🧠 Kayu manis — sebuah ingatan',
+    popReminder: '⏰ Lonceng — sebuah pengingat',
+    popFired: '🔔 Lonceng — sudah berbunyi',
+    popSearch: '⭐ Bintang — ditemukan lewat Exa',
+    popBriefing: '☀️ Matahari terbit — pesan pagi',
+    popEmptySearch: 'Belum ada bintang — minta Cocoa mencarikan sesuatu.',
+    popEmptyBriefing: 'Belum ada pesan pagi — datang tiap 07.00 WIB (UTC+7).',
+    savedAt: 'Disimpan',
+    scheduledFor: 'Dijadwalkan',
+    dueAt: 'Jatuh tempo',
+    deliveredAt: 'Masuk inbox',
+    searchedAt: 'Dicari',
+    writtenAt: 'Ditulis',
+    fromDemo: 'dari demo sekali klik',
+    close: 'Tutup',
+    whoCocoa: '☕ Cocoa',
+    whoReminder: '⏰ Pengingat',
+    briefingLabel: 'Pesan pagi',
+    briefingMeta: (when) => `Ditulis Cocoa di Sprite-nya · ${when}`,
+    welcomeBack: 'Selamat datang kembali! Sweater-mu persis seperti yang kamu tinggalkan — semua motifnya kupulihkan dari disk di Sprite-ku.',
+    ariaMemory: 'Motif ingatan: kayu manis di mug. Buka buktinya.',
+    ariaReminder: 'Motif pengingat: lonceng. Buka buktinya.',
+    ariaFired: 'Motif pengingat terkirim: marshmallow. Buka buktinya.',
+    ariaSearch: 'Motif pencarian: bintang. Buka buktinya.',
+    ariaBriefing: 'Motif pesan pagi: matahari terbit. Buka buktinya.',
+    reminderSent: 'Pengingat disambut di sweater.',
+  },
 };
 
-let messages = load(STORE_KEY, []);
-let seenInbox = new Set(load(SEEN_KEY, []));
-let busy = false;
+const DEMO_FALLBACK = {
+  knit: 'Remember I like cinnamon in my cocoa. In 20 seconds, remind me to stir it.',
+  recipe: 'Find a cozy hot cocoa recipe with cinnamon.',
+};
 
-function load(key, fallback) {
+/* -------------------------------- state -------------------------------- */
+
+let lang = 'en';
+let S = null; // last state from /api/state
+let skew = 0; // server clock − browser clock, ms
+let busy = false; // a chat turn is in flight
+let demoBusy = null; // 'knit' | 'recipe' | null
+let opened = false; // opening scene shrinks after first interaction
+let chatHistory = []; // [{role:'user'|'assistant', content}] sent back as history
+let pollTimer = null;
+let swingTimer = null;
+let popKind = null;
+let firstSweaterRender = true;
+let inboxSeen = new Set();
+let deliveredList = []; // unread inbox items found when arriving
+let toAck = [];
+let knownFired = new Set();
+let firstStateDone = false;
+
+const t = (key, ...args) => {
+  const table = T[lang] || T.en;
+  const v = table[key] !== undefined ? table[key] : T.en[key];
+  return typeof v === 'function' ? v(...args) : v === undefined ? key : v;
+};
+
+/* ------------------------------- helpers ------------------------------- */
+
+class HttpError extends Error {
+  constructor(status, data) {
+    super((data && data.error) || `HTTP ${status}`);
+    this.status = status;
+    this.data = data || {};
+    this.code = (data && data.code) || null;
+    this.retryAfterSec = (data && data.retryAfterSec) || null;
+  }
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function save(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* storage full or blocked */
-  }
-}
-
-function todayWib() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-    new Date()
-  );
-}
-
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-/* ------------------------------ rendering ------------------------------ */
-
-function toolLine(t) {
-  const wrap = el('div', 'tool');
-  const icon = el('span', '', '🔧');
-  const body = el('span', 'grow');
-  const a = t.args || {};
-  const r = t.result || {};
-  let label = '';
-  if (t.name === 'remember') {
-    icon.textContent = '🧠';
-    label = `Mengingat: ${a.fact || ''}`;
-  } else if (t.name === 'forget') {
-    icon.textContent = '🧽';
-    label = `Melupakan: ${a.memory_id || ''}`;
-  } else if (t.name === 'set_reminder') {
-    icon.textContent = '⏰';
-    label = `Memasang pengingat: ${a.text || ''}${r.when_local ? ` — ${r.when_local}` : ''}`;
-  } else if (t.name === 'list_reminders') {
-    icon.textContent = '⏰';
-    label = 'Melihat daftar pengingat';
-  } else if (t.name === 'web_search') {
-    icon.textContent = '🔎';
-    label = `Mencari di web: “${a.query || ''}”`;
-  } else if (t.name === 'read_page') {
-    icon.textContent = '📖';
-    label = `Membaca halaman: ${a.url || ''}`;
-  } else {
-    label = t.name;
-  }
-  const strong = el('b', '', icon.textContent + ' ');
-  body.append(strong, document.createTextNode(label));
-
-  if (r && r.ok === false) {
-    body.append(el('span', '', ` — gagal: ${r.error || 'tidak diketahui'}`));
-    wrap.append(body);
-    return wrap;
-  }
-  if (t.name === 'web_search' && Array.isArray(r.results) && r.results.length) {
-    const list = el('div', '');
-    r.results.slice(0, 3).forEach((res) => {
-      const line = el('div', '');
-      const link = el('a', '', res.title || res.url);
-      link.href = res.url;
-      link.target = '_blank';
-      link.rel = 'noreferrer noopener';
-      line.append(link);
-      list.append(line);
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
     });
-    list.style.marginTop = '4px';
-    body.append(list);
+  } catch {
+    throw new HttpError(0, { error: t('networkError'), code: 'network' });
   }
-  wrap.append(body);
-  return wrap;
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new HttpError(res.status, data || {});
+  return data;
 }
 
-// Tiny markdown-ish renderer: **bold**, *italic*, `code`, and "- " bullets.
-// Built from DOM nodes (never innerHTML) so model output can't inject markup.
-function appendRich(container, text) {
-  const lines = String(text).split('\n');
-  lines.forEach((line, i) => {
-    if (i) container.append(document.createTextNode('\n'));
-    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
-    const body = bullet ? `• ${bullet[1]}` : line.replace(/^#{1,4}\s+/, '');
-    const parts = body.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
-    for (const part of parts) {
-      if (!part) continue;
-      if (/^\*\*[^*]+\*\*$/.test(part)) container.append(el('strong', '', part.slice(2, -2)));
-      else if (/^\*[^*]+\*$/.test(part)) container.append(el('em', '', part.slice(1, -1)));
-      else if (/^`[^`]+`$/.test(part)) container.append(el('code', 'code', part.slice(1, -1)));
-      else container.append(document.createTextNode(part));
+const wibWhen = (iso, { seconds = false } = {}) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const opts = { timeZone: 'Asia/Jakarta', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  if (seconds) opts.second = '2-digit';
+  const text = new Intl.DateTimeFormat(lang === 'id' ? 'id-ID' : 'en-GB', opts).format(d);
+  return lang === 'id' ? `${text} WIB (UTC+7)` : `${text} UTC+7`;
+};
+
+const wibClock = (iso) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+
+const fmtCountdown = (ms) => {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+};
+
+const domainOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+};
+
+const safeUrl = (url) => {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const looksLikeJson = (s) => {
+  const x = String(s || '').trim();
+  if (!x || (x[0] !== '{' && x[0] !== '[')) return false;
+  try {
+    const v = JSON.parse(x);
+    return v !== null && typeof v === 'object';
+  } catch {
+    return false;
+  }
+};
+
+/* ---------------------------- static copy ---------------------------- */
+
+function applyTexts({ silent = false } = {}) {
+  document.documentElement.lang = lang;
+  $('tagline').textContent = t('tagline');
+  $('repo-link').textContent = t('repo');
+  $('open-title').textContent = t('openTitle');
+  $('open-sub').textContent = t('openSub');
+  $('open-alt').textContent = t('openAlt');
+  $('input').placeholder = t('inputPlaceholder');
+  $('send').textContent = t('send');
+  $('hint').textContent = t('hint');
+  $('btn-reset').textContent = t('reset');
+  $('video-link').textContent = t('videoLink');
+  $('footer-note').textContent = t('footerNote');
+  $('about-1-h').textContent = t('about1h');
+  $('about-1').textContent = t('about1p');
+  $('about-2-h').textContent = t('about2h');
+  $('about-2').textContent = t('about2p');
+  $('lang-en').setAttribute('aria-pressed', String(lang === 'en'));
+  $('lang-id').setAttribute('aria-pressed', String(lang === 'id'));
+  $('patch-pop-close').setAttribute('aria-label', t('close'));
+  $('btn-knit').setAttribute('aria-label', null); // visible text is enough
+  renderOpening();
+  renderSweater({ silent });
+  renderBriefing();
+  renderDelivered();
+  if (popKind) fillPopover(popKind);
+  tickCountdown();
+}
+
+/* ------------------------------ state sync ------------------------------ */
+
+async function refreshState(opts = {}) {
+  const st = await api('/api/state');
+  applyState(st, opts);
+  schedulePoll();
+  return st;
+}
+
+function applyState(st, { initial = false, away = false } = {}) {
+  const prev = S;
+  S = st;
+  if (st.now) skew = Date.parse(st.now) - Date.now();
+  if (st.session && st.session.lang && st.session.lang !== lang) {
+    lang = st.session.lang;
+    applyTexts({ silent: true }); // e.g. the owner session starts in Indonesian
+  }
+
+  // unread inbox → "delivered while you were away" banner
+  for (const n of st.inbox || []) {
+    if (inboxSeen.has(n.id)) continue;
+    inboxSeen.add(n.id);
+    if (!n.seen && (initial || away)) {
+      deliveredList.push(n);
+      toAck.push(n.id);
+    }
+  }
+
+  // newly fired reminders (live): ring the bell, float the marshmallows
+  const firedNow = st.fired || [];
+  if (prev && !initial) {
+    const prevIds = new Set((prev.fired || []).map((r) => r.id));
+    for (const f of firedNow) {
+      if (!prevIds.has(f.id)) onFired(f);
+    }
+  }
+  for (const f of firedNow) knownFired.add(f.id);
+
+  if (initial && !firstStateDone) {
+    firstStateDone = true;
+    if ((st.stitches || []).length) opened = true;
+  }
+
+  renderOpening();
+  renderSweater({ silent: firstSweaterRender });
+  firstSweaterRender = false;
+  renderBriefing();
+  renderDelivered();
+  tickCountdown();
+
+  if (initial && (st.stitches || []).length && !$('messages').children.length) {
+    pushCocoa(t('welcomeBack'), [], {});
+  }
+
+  if (toAck.length) {
+    const ids = toAck.splice(0);
+    api('/api/inbox/ack', { method: 'POST', body: { ids } }).catch(() => {});
+  }
+}
+
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  let delay = 10000;
+  if (S && (S.reminders || []).length) {
+    const next = S.reminders[0];
+    const remaining = Date.parse(next.when) - (Date.now() + skew);
+    if (remaining < 30000) delay = 2000; // faster only around the due time
+  }
+  pollTimer = setTimeout(async () => {
+    try {
+      await refreshState({ away: false });
+    } catch {
+      /* keep polling; the banner/state will catch up next time */
+    }
+  }, delay);
+}
+
+/* ------------------------------ the sweater ------------------------------ */
+
+function togglePatch(el, on, label) {
+  if (!el) return;
+  const was = !el.classList.contains('off');
+  el.classList.toggle('off', !on);
+  el.setAttribute('tabindex', on ? '0' : '-1');
+  el.setAttribute('aria-hidden', on ? 'false' : 'true');
+  if (label) el.setAttribute('aria-label', label);
+  if (on && !was && !firstSweaterRender) {
+    el.classList.remove('pop');
+    void el.getBoundingClientRect();
+    el.classList.add('pop');
+    setTimeout(() => el.classList.remove('pop'), 650);
+  }
+}
+
+function renderSweater({ silent = false } = {}) {
+  if (!S) return;
+  const silentBefore = firstSweaterRender;
+  if (silent) firstSweaterRender = true;
+
+  const memories = S.memory || [];
+  const upcoming = S.reminders || [];
+  const fired = S.fired || [];
+  const searches = (S.stitches || []).filter((s) => s.kind === 'search');
+  const briefing = S.briefing && S.briefing.real ? S.briefing : null;
+
+  togglePatch($('p-memory'), memories.length > 0, t('ariaMemory'));
+  togglePatch($('p-fired'), fired.length > 0, t('ariaFired'));
+  togglePatch($('p-reminder'), upcoming.length > 0 || fired.length > 0, t('ariaReminder'));
+  togglePatch($('p-briefing'), Boolean(briefing), t('ariaBriefing'));
+  for (let i = 0; i < 4; i++) togglePatch($('p-search-' + i), i < searches.length, t('ariaSearch'));
+
+  const bell = $('p-reminder');
+  bell.classList.toggle('fired', fired.length > 0 && upcoming.length === 0);
+  const tag = $('bell-tag');
+  if (upcoming.length) {
+    tag.textContent = wibClock(upcoming[0].when);
+    tag.hidden = false;
+  } else if (fired.length) {
+    tag.textContent = wibClock(fired[0].when);
+    tag.hidden = false;
+  } else {
+    tag.hidden = true;
+    tag.textContent = '';
+  }
+
+  if (silent) firstSweaterRender = silentBefore;
+}
+
+function onFired(f) {
+  const bell = $('p-reminder');
+  bell.classList.remove('swing');
+  void bell.getBoundingClientRect();
+  bell.classList.add('swing');
+  clearTimeout(swingTimer);
+  swingTimer = setTimeout(() => bell.classList.remove('swing'), 5000);
+
+  const marsh = $('p-fired');
+  if (marsh && !marsh.classList.contains('off')) {
+    marsh.classList.remove('pop');
+    void marsh.getBoundingClientRect();
+    marsh.classList.add('pop');
+  }
+
+  const isDemo = Boolean(f.demo);
+  const title = isDemo ? `🔔 ${t('timeToStir')}` : `⏰ ${f.text}`;
+  pushReminder(title, `${t('deliveredAt')} ${wibWhen(f.firedAt || f.at, { seconds: true })}`);
+}
+
+function tickCountdown() {
+  const el = $('countdown');
+  const note = $('stage-note');
+  if (!el || !note) return;
+  if (!S) return;
+  const next = (S.reminders || [])[0];
+  if (next) {
+    const remaining = Date.parse(next.when) - (Date.now() + skew);
+    el.hidden = false;
+    note.hidden = true;
+    const soft = document.createElement('span');
+    soft.className = 'soft';
+    if (remaining > 0) {
+      el.classList.remove('waiting');
+      el.replaceChildren(document.createTextNode(t('countdown', fmtCountdown(remaining), next.text)), soft);
+      soft.textContent = t('countdownSoft');
+    } else {
+      el.classList.add('waiting');
+      el.replaceChildren(document.createTextNode(t('waiting')), soft);
+      soft.textContent = t('waitingSoft');
+    }
+  } else {
+    el.hidden = true;
+    note.hidden = false;
+    note.textContent = (S.fired || []).length ? t('stageFired') : t('stageEmpty');
+  }
+}
+
+/* ----------------------------- evidence popover ---------------------------- */
+
+function fillPopover(kind) {
+  const title = $('patch-pop-title');
+  const body = $('patch-pop-body');
+  body.replaceChildren();
+  const p = (text, cls) => {
+    const el = document.createElement('p');
+    if (cls) el.className = cls;
+    el.textContent = text;
+    body.appendChild(el);
+    return el;
+  };
+  const meta = (text) => p(text, 'meta');
+
+  if (kind === 'memory') {
+    title.textContent = t('popMemory');
+    const list = (S.memory || []).slice(-3).reverse();
+    if (!list.length) meta('—');
+    for (const m of list) {
+      p(`“${m.text}”`);
+      meta(`${t('savedAt')} ${wibWhen(m.at)}${m.demo ? ' · ' + t('fromDemo') : ''}`);
+    }
+  } else if (kind === 'reminder') {
+    const up = S.reminders || [];
+    const fired = S.fired || [];
+    if (up.length) {
+      const r = up[0];
+      title.textContent = t('popReminder');
+      p(`“${r.text}”`);
+      meta(`${t('scheduledFor')} ${wibWhen(r.when, { seconds: true })}`);
+      meta(`${t('savedAt')} ${wibWhen(r.at)}`);
+    } else if (fired.length) {
+      fillFired(fired[0], title, p, meta);
+    } else {
+      title.textContent = t('popReminder');
+      meta('—');
+    }
+  } else if (kind === 'fired') {
+    const fired = S.fired || [];
+    if (fired.length) fillFired(fired[0], title, p, meta);
+    else {
+      title.textContent = t('popFired');
+      meta('—');
+    }
+  } else if (kind === 'search') {
+    title.textContent = t('popSearch');
+    const stars = (S.stitches || []).filter((s) => s.kind === 'search').slice(-2).reverse();
+    if (!stars.length) meta(t('popEmptySearch'));
+    for (const s of stars) {
+      const meta0 = s.meta || {};
+      const href = safeUrl(meta0.url);
+      if (href) {
+        const line = document.createElement('p');
+        const a = document.createElement('a');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = meta0.title || domainOf(href) || href;
+        line.appendChild(a);
+        body.appendChild(line);
+      }
+      meta(`${meta0.domain || ''} · ${t('searchedAt')} ${wibWhen(s.at)}`);
+      if (meta0.query) meta(`“${meta0.query}”`);
+    }
+  } else if (kind === 'briefing') {
+    title.textContent = t('popBriefing');
+    const b = S.briefing;
+    if (b && b.real) {
+      p(b.dateLabel || b.date);
+      meta(`${t('writtenAt')} ${wibWhen(b.generatedAt)}`);
+      meta(b.provider ? `${b.provider}` : '');
+    } else {
+      meta(t('popEmptyBriefing'));
+    }
+  }
+}
+
+function fillFired(f, title, p, meta) {
+  title.textContent = t('popFired');
+  p(`“${f.text}”`);
+  meta(`${t('dueAt')} ${wibWhen(f.when, { seconds: true })}`);
+  meta(`${t('deliveredAt')} ${wibWhen(f.firedAt || f.at, { seconds: true })}`);
+}
+
+function showEvidence(kind, anchorEl) {
+  const pop = $('patch-pop');
+  const box = $('sweater-box');
+  let anchor = anchorEl || document.querySelector(`.patch[data-patch="${kind}"]`);
+  if (anchor && anchor.closest && anchor.closest('.chips')) {
+    anchor = document.querySelector(`.patch[data-patch="${kind}"]`);
+  }
+  if (!S || !anchor) return;
+  popKind = kind;
+  fillPopover(kind);
+  pop.hidden = false;
+  const boxRect = box.getBoundingClientRect();
+  const r = anchor.getBoundingClientRect();
+  const popW = pop.offsetWidth;
+  const popH = pop.offsetHeight;
+  let left = r.left + r.width / 2 - boxRect.left - popW / 2;
+  left = Math.max(6, Math.min(left, boxRect.width - popW - 6));
+  let top = r.bottom - boxRect.top + 6;
+  if (top + popH > boxRect.height - 4) top = Math.max(4, r.top - boxRect.top - popH - 6);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function closePopover() {
+  $('patch-pop').hidden = true;
+  popKind = null;
+}
+
+/* ------------------------------- briefings ------------------------------- */
+
+function renderBriefing() {
+  if (!S) return;
+  const el = $('briefing');
+  const b = S.briefing;
+  if (b && b.real) {
+    el.hidden = false;
+    el.replaceChildren();
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = t('briefingLabel');
+    const h = document.createElement('h3');
+    h.textContent = `☀️ ${b.dateLabel || b.date}`;
+    const q = document.createElement('blockquote');
+    q.textContent = b.text;
+    const m = document.createElement('p');
+    m.className = 'meta';
+    m.textContent = t('briefingMeta', wibWhen(b.generatedAt));
+    el.append(label, h, q, m);
+  } else {
+    el.hidden = true;
+    el.replaceChildren();
+  }
+
+  // synthetic sample — guests only, clearly labelled, never mixed with their data
+  const sampleCard = $('sample-card');
+  if (S.sample) {
+    sampleCard.hidden = false;
+    sampleCard.classList.add('sample');
+    $('sample-label').textContent = S.sample.label || 'Sample morning briefing';
+    $('sample-note').textContent = S.sample.note || '';
+    $('sample-text').textContent = S.sample.text || '';
+  } else {
+    sampleCard.hidden = true;
+  }
+}
+
+function renderDelivered() {
+  const el = $('delivered');
+  if (!deliveredList.length || !S) {
+    el.hidden = true;
+    el.replaceChildren();
+    return;
+  }
+  el.hidden = false;
+  el.replaceChildren();
+  for (const n of deliveredList) {
+    const rem = (S.fired || []).find((r) => r.id === n.reminderId);
+    const isDemo = Boolean(n.demo || (rem && rem.demo));
+    const strong = document.createElement('strong');
+    strong.textContent = isDemo ? `🔔 ${t('timeToStir')}` : n.text;
+    const soft = document.createElement('span');
+    soft.className = 'soft';
+    const what = rem ? `“${rem.text}” · ` : '';
+    soft.textContent = `${what}${t('deliveredNote', wibWhen(n.at))}`;
+    el.append(strong, soft);
+  }
+}
+
+/* -------------------------------- opening -------------------------------- */
+
+function demoKnitDone() {
+  if (!S) return false;
+  const memDemo = (S.memory || []).some((m) => m.demo);
+  const remDemo = (S.reminders || []).some((r) => r.demo) || (S.fired || []).some((r) => r.demo);
+  return memDemo && remDemo;
+}
+
+function renderOpening() {
+  const opening = $('opening');
+  opening.classList.toggle('shrunk', opened);
+  const knit = $('btn-knit');
+  const recipe = $('btn-recipe');
+  const done = demoKnitDone();
+  const demo = (S && S.demo) || {};
+
+  knit.disabled = busy || done;
+  knit.textContent = demoBusy === 'knit' ? t('btnKnitting') : done ? t('btnKnitDone') : t('btnKnit');
+
+  recipe.hidden = !(done || opened);
+  recipe.disabled = busy;
+  recipe.textContent = demoBusy === 'recipe' ? t('btnRecipeBusy') : t('btnRecipe');
+
+  const will = $('will-send');
+  if (done) {
+    will.textContent = t('willSendRecipe', demo.recipe || DEMO_FALLBACK.recipe);
+  } else {
+    will.textContent = t('willSendKnit', demo.knit || DEMO_FALLBACK.knit);
+  }
+}
+
+/* ------------------------------- messages ------------------------------- */
+
+function scrollMessages() {
+  const box = $('messages');
+  box.scrollTop = box.scrollHeight;
+}
+
+function bubble(cls, who, text) {
+  const el = document.createElement('div');
+  el.className = `msg ${cls}`;
+  const w = document.createElement('span');
+  w.className = 'who';
+  w.textContent = who;
+  const b = document.createElement('span');
+  b.className = 'msg-text';
+  b.textContent = text;
+  el.append(w, b);
+  $('messages').appendChild(el);
+  scrollMessages();
+  return el;
+}
+
+const pushUser = (text) => bubble('user', 'You', text);
+const pushReminder = (text, sub) => bubble('reminder', t('whoReminder'), sub ? `${text}\n${sub}` : text);
+
+function pushCocoa(text, toolEvents, meta = {}) {
+  const el = bubble('cocoa', t('whoCocoa'), text || '');
+
+  if (Array.isArray(toolEvents) && toolEvents.length) {
+    const chips = document.createElement('div');
+    chips.className = 'chips';
+    for (const ev of toolEvents) {
+      const chip = chipFor(ev);
+      if (chip) chips.appendChild(chip);
+    }
+    if (chips.children.length) el.appendChild(chips);
+  }
+
+  const searchEv = (toolEvents || []).find(
+    (ev) => ev.name === 'web_search' && ev.ok && ev.result && Array.isArray(ev.result.results) && ev.result.results.length
+  );
+  if (searchEv) {
+    const r = searchEv.result.results[0];
+    if (safeUrl(r && r.url)) el.appendChild(sourceCard(r));
+  }
+
+  const failedSearch = (toolEvents || []).find((ev) => ev.name === 'web_search' && ev.result && ev.result.ok === false);
+  if (failedSearch) {
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn small ghost';
+    retry.textContent = t('btnRecipeRetry');
+    retry.addEventListener('click', () => {
+      if (meta.demo === 'recipe') runDemo('recipe');
+      else if (meta.userText) sendChat(meta.userText, { source: 'typed' });
+    });
+    actions.appendChild(retry);
+    el.appendChild(actions);
+  }
+  return el;
+}
+
+function sourceCard(r) {
+  const box = document.createElement('div');
+  box.className = 'source';
+  const a = document.createElement('a');
+  a.href = safeUrl(r.url);
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = r.title || domainOf(r.url) || r.url;
+  const dom = document.createElement('span');
+  dom.className = 'domain';
+  dom.textContent = domainOf(r.url) || r.url;
+  const sn = document.createElement('p');
+  sn.className = 'snippet';
+  sn.textContent = r.snippet || '';
+  const found = document.createElement('span');
+  found.className = 'found';
+  found.textContent = t('foundViaExa');
+  box.append(a, dom, sn, found);
+  return box;
+}
+
+function chipFor(ev) {
+  const r = ev.result || {};
+  let label = null;
+  let kind = null;
+  let fail = false;
+
+  if (ev.name === 'remember') {
+    if (r.ok) {
+      label = r.duplicate ? t('chipRememberDup') : t('chipRemember');
+      kind = 'memory';
+    } else {
+      label = t('chipRememberFail');
+      fail = true;
+    }
+  } else if (ev.name === 'set_reminder') {
+    if (r.ok) {
+      label = r.duplicate ? t('chipReminderDup') : t('chipReminder');
+      kind = 'reminder';
+    } else {
+      label = t('chipReminderFail');
+      fail = true;
+    }
+  } else if (ev.name === 'web_search') {
+    const n = (r.results || []).length;
+    if (r.ok && n > 0) {
+      label = t('chipSearch', n);
+      kind = 'search';
+    } else if (r.ok) {
+      label = t('chipSearchEmpty');
+      fail = true;
+    } else {
+      label = t('chipSearchFail');
+      fail = true;
+    }
+  } else if (ev.name === 'read_page') {
+    label = r.ok ? t('chipRead') : t('chipReadFail');
+    fail = !r.ok;
+  } else if (ev.name === 'forget') {
+    label = r.ok ? t('chipForget') : t('chipForgetFail');
+    fail = !r.ok;
+  } else if (ev.name === 'list_reminders') {
+    label = t('chipList', r.count || 0);
+  } else {
+    return null;
+  }
+
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'chip' + (fail ? ' fail' : '');
+  chip.textContent = label;
+  if (fail || !kind) {
+    chip.disabled = true;
+  } else {
+    chip.addEventListener('click', () => showEvidence(kind, chip));
+  }
+  return chip;
+}
+
+function pushPending(text) {
+  const el = bubble('pending', '☕', text);
+  el.setAttribute('aria-busy', 'true');
+  return el;
+}
+
+function pushError(err) {
+  const text = (err && err.message) || t('networkError');
+  const el = bubble('error', '⚠️', text);
+  return el;
+}
+
+function setComposerBusy(on) {
+  $('input').disabled = on;
+  $('send').disabled = on;
+}
+
+/* ------------------------------- chat flow ------------------------------- */
+
+function historyForApi() {
+  return chatHistory.slice(-12);
+}
+
+async function sendChat(text, { source = 'typed' } = {}) {
+  if (busy) return { ok: false, code: 'busy_local' };
+  const clean = String(text || '').trim();
+  if (!clean) return { ok: false, code: 'empty' };
+
+  busy = true;
+  opened = true;
+  setComposerBusy(true);
+  renderOpening();
+  pushUser(clean);
+  const pending = pushPending(t('thinking'));
+  const still = setTimeout(() => {
+    if (pending.isConnected) {
+      const b = pending.querySelector('.msg-text');
+      if (b) b.textContent = t('stillThinking');
+    }
+  }, 4500);
+
+  try {
+    const data = await api('/api/chat', { method: 'POST', body: { text: clean, history: historyForApi() } });
+    clearTimeout(still);
+    pending.remove();
+
+    chatHistory.push({ role: 'user', content: clean });
+    let reply = String(data.reply || '');
+    if (looksLikeJson(reply)) reply = t('genericReply');
+    if (reply) chatHistory.push({ role: 'assistant', content: reply });
+    if (chatHistory.length > 24) chatHistory = chatHistory.slice(-24);
+
+    pushCocoa(reply, data.toolEvents || [], { demo: data.demo, userText: clean });
+    try {
+      await refreshState();
+    } catch {
+      /* the reply arrived; state will sync on the next poll */
+    }
+    return { ok: true, data };
+  } catch (err) {
+    clearTimeout(still);
+    pending.remove();
+    return presentChatError(err, clean, source);
+  } finally {
+    busy = false;
+    setComposerBusy(false);
+    renderOpening();
+  }
+}
+
+function presentChatError(err, text, source) {
+  const code = err.code || 'error';
+  if (code === 'cooldown' || code === 'busy') {
+    return { ok: false, code, retryAfterSec: err.retryAfterSec || 2 };
+  }
+  const bubbleEl = pushError(err);
+  const providerProblem = code === 'provider_down' || code === 'not_configured' || err.status === 502 || err.status === 503 || err.status === 504;
+  if (providerProblem || code === 'network') {
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn small primary';
+    retry.textContent = t('retry');
+    retry.addEventListener('click', () => {
+      actions.remove();
+      if (source === 'demo:knit') runDemo('knit');
+      else if (source === 'demo:recipe') runDemo('recipe');
+      else sendChat(text, { source: 'typed' });
+    });
+    actions.appendChild(retry);
+    if (providerProblem) {
+      const link = document.createElement('a');
+      link.className = 'btn small';
+      link.href = '/media/cocoa-demo.mp4';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = t('watchVideo');
+      actions.appendChild(link);
+    }
+    bubbleEl.appendChild(actions);
+  }
+  return { ok: false, code };
+}
+
+async function runDemo(kind) {
+  if (busy) return;
+  const text = (S && S.demo && S.demo[kind]) || DEMO_FALLBACK[kind];
+  demoBusy = kind;
+  renderOpening();
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await sendChat(text, { source: `demo:${kind}` });
+      if (r.ok) return;
+      if ((r.code === 'cooldown' || r.code === 'busy' || r.code === 'busy_local') && attempt < 3) {
+        await sleep((Math.min(r.retryAfterSec || 2, 5) + 0.15) * 1000);
+        continue;
+      }
+      return;
+    }
+  } finally {
+    demoBusy = null;
+    renderOpening();
+  }
+}
+
+/* ------------------------------- language ------------------------------- */
+
+async function switchLang(next) {
+  if (next === lang || busy) return;
+  try {
+    await api('/api/lang', { method: 'POST', body: { lang: next } });
+  } catch {
+    return;
+  }
+  lang = next;
+  applyTexts();
+  try {
+    await refreshState();
+  } catch {
+    /* texts are already switched */
+  }
+}
+
+/* ---------------------------------- reset --------------------------------- */
+
+async function resetSession() {
+  if (busy) return;
+  if (!window.confirm(t('resetConfirm'))) return;
+  try {
+    await api('/api/reset', { method: 'POST', body: {} });
+  } catch {
+    return;
+  }
+  chatHistory = [];
+  opened = false;
+  deliveredList = [];
+  inboxSeen = new Set();
+  knownFired = new Set();
+  closePopover();
+  $('messages').replaceChildren();
+  S = null;
+  firstSweaterRender = true;
+  await refreshState({ initial: true });
+}
+
+/* ---------------------------------- boot --------------------------------- */
+
+function bind() {
+  $('btn-knit').addEventListener('click', () => runDemo('knit'));
+  $('btn-recipe').addEventListener('click', () => runDemo('recipe'));
+  $('lang-en').addEventListener('click', () => switchLang('en'));
+  $('lang-id').addEventListener('click', () => switchLang('id'));
+  $('btn-reset').addEventListener('click', resetSession);
+
+  $('composer').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('input');
+    const text = input.value;
+    if (!text.trim() || busy) return;
+    input.value = '';
+    sendChat(text, { source: 'typed' });
+  });
+
+  $('patch-pop-close').addEventListener('click', closePopover);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && popKind) closePopover();
+  });
+  document.addEventListener('click', (e) => {
+    if (!popKind) return;
+    const target = e.target;
+    if (target && target.closest && (target.closest('#patch-pop') || target.closest('.patch') || target.closest('.chip'))) return;
+    closePopover();
+  });
+
+  const svg = $('sweater');
+  svg.addEventListener('click', (e) => {
+    const p = e.target.closest ? e.target.closest('.patch') : null;
+    if (p && !p.classList.contains('off')) showEvidence(p.dataset.patch, p);
+  });
+  svg.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const p = e.target.closest ? e.target.closest('.patch') : null;
+    if (p && !p.classList.contains('off')) {
+      e.preventDefault();
+      showEvidence(p.dataset.patch, p);
+    }
+  });
+
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) return;
+    try {
+      await refreshState({ away: true });
+    } catch {
+      /* ignore */
+    }
+  });
+  window.addEventListener('focus', async () => {
+    try {
+      await refreshState({ away: deliveredList.length === 0 });
+    } catch {
+      /* ignore */
     }
   });
 }
 
-function renderMessage(m, { scroll = false } = {}) {
-  const row = el('div', `msg ${m.role}${m.reminder ? ' reminder' : ''}${m.error ? ' error' : ''}`);
-  const bubble = el('div', 'bubble');
-  if (Array.isArray(m.tools) && m.tools.length) {
-    const tools = el('div', 'tools');
-    m.tools.forEach((t) => tools.append(toolLine(t)));
-    bubble.append(tools);
-  }
-  const text = el('div', '');
-  appendRich(text, m.content || '');
-  bubble.append(text);
-  if (m.meta) bubble.append(el('span', 'meta', m.meta));
-  row.append(bubble);
-  els.messages.append(row);
-  if (scroll) els.messages.scrollTop = els.messages.scrollHeight;
-  return row;
-}
-
-function renderAll() {
-  els.messages.innerHTML = '';
-  if (!messages.length) {
-    const empty = el('div', 'empty');
-    empty.append(el('span', 'big', '☕🧣'));
-    empty.append(
-      document.createTextNode(
-        'Halo! Aku Cocoa, teman AI pribadimu yang tinggal di Sprite. Cerita apa saja — aku akan mengingat hal-hal penting tentangmu dan menemanimu tiap hari.'
-      )
-    );
-    els.messages.append(empty);
-  } else {
-    messages.forEach((m) => renderMessage(m));
-  }
-  els.messages.scrollTop = els.messages.scrollHeight;
-}
-
-function renderMemory(items) {
-  els.memoryList.innerHTML = '';
-  if (!items.length) {
-    const li = el('li', 'empty-li', 'Belum ada yang diingat. Ceritakan sesuatu 🌟');
-    els.memoryList.append(li);
-    return;
-  }
-  items.forEach((m) => {
-    const li = el('li');
-    const grow = el('div', 'grow');
-    const cat = el('span', 'cat', m.category || 'lainnya');
-    grow.append(cat, document.createTextNode(m.text));
-    grow.append(el('span', 'sub', 'dicatat ' + new Date(m.at).toLocaleString('id-ID', { timeZone: TZ })));
-    const x = el('button', 'x', '×');
-    x.type = 'button';
-    x.title = 'Hapus';
-    x.dataset.kind = 'memory';
-    x.dataset.id = m.id;
-    li.append(grow, x);
-    els.memoryList.append(li);
-  });
-}
-
-function renderReminders(items) {
-  els.reminderList.innerHTML = '';
-  if (!items.length) {
-    els.reminderList.append(el('li', 'empty-li', 'Belum ada pengingat. 🎄'));
-    return;
-  }
-  items.forEach((r) => {
-    const li = el('li');
-    const grow = el('div', 'grow');
-    grow.append(document.createTextNode(r.text));
-    grow.append(el('span', 'sub', '⏰ ' + (r.when_local || new Date(r.when).toLocaleString('id-ID', { timeZone: TZ }))));
-    const x = el('button', 'x', '×');
-    x.type = 'button';
-    x.title = 'Hapus';
-    x.dataset.kind = 'reminder';
-    x.dataset.id = r.id;
-    li.append(grow, x);
-    els.reminderList.append(li);
-  });
-}
-
-function renderBriefing(b) {
-  if (b && b.date === todayWib() && b.text) {
-    els.briefing.classList.remove('hidden');
-    els.briefing.innerHTML = '';
-    els.briefing.append(el('span', 'who', '🌅 Pesan Pagi dari Cocoa'));
-    els.briefing.append(document.createTextNode(b.text));
-  } else {
-    els.briefing.classList.add('hidden');
-  }
-}
-
-function renderChips(health) {
-  els.chips.innerHTML = '';
-  const add = (text, cls, title) => {
-    const c = el('span', `chip ${cls || ''}`);
-    c.append(el('i', 'dot'), document.createTextNode(text));
-    if (title) c.title = title;
-    els.chips.append(c);
-  };
-  const llm = (health.llm || [])[0];
-  if (llm) add(`🧠 ${llm.name}`, 'ok', `LLM lewat connector Sprites (${llm.connector})`);
-  const states = { connected: ['ok', 'tersambung'], restricted: ['warn', 'diblokir policy'], 'not-found': ['bad', 'tidak cocok'], unverified: ['warn', 'belum terverifikasi'], unconfigured: ['bad', 'belum diatur'], unknown: ['warn', 'tidak diketahui'] };
-  (health.connectors || []).forEach((c) => {
-    if (llm && c.key === llm.connector) return; // already shown as the LLM chip
-    const [cls, word] = states[c.state] || states.unknown;
-    add(`🔌 ${c.label} · ${word}`, cls, `Connector Sprites: ${c.id || '-'}`);
-  });
-  if (health.gateway && health.gateway !== 'ok') {
-    add('🌐 gateway tak terjangkau', 'bad', health.gatewayError || '');
-  }
-}
-
-/* -------------------------------- state -------------------------------- */
-
-async function refreshState({ initial = false } = {}) {
+async function boot() {
+  bind();
+  applyTexts();
+  setInterval(tickCountdown, 250);
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' });
-    if (!res.ok) return;
-    const st = await res.json();
-    renderMemory(st.memory || []);
-    renderReminders(st.reminders || []);
-    renderBriefing(st.briefing);
-
-    // Fire reminders that arrived while the page was open.
-    let scrolled = false;
-    (st.inbox || []).forEach((item) => {
-      if (seenInbox.has(item.id)) return;
-      seenInbox.add(item.id);
-      save(SEEN_KEY, [...seenInbox].slice(-200));
-      messages.push({ role: 'assistant', content: item.text, reminder: true, meta: 'pesan terjadwal dari Cocoa' });
-      save(STORE_KEY, messages.slice(-60));
-      renderAll();
-      scrolled = true;
-    });
-    if (initial && !messages.length) renderAll();
-    if (scrolled) els.messages.scrollTop = els.messages.scrollHeight;
-  } catch {
-    /* offline: keep showing what we have */
-  }
-}
-
-async function refreshHealth() {
-  try {
-    const res = await fetch('/api/health', { cache: 'no-store' });
-    if (!res.ok) return;
-    renderChips(await res.json());
-  } catch {
-    /* ignore */
-  }
-}
-
-/* --------------------------------- chat -------------------------------- */
-
-function historyForApi() {
-  return messages
-    .filter((m) => !m.error && (m.role === 'user' || m.role === 'assistant'))
-    .slice(-12)
-    .map((m) => ({ role: m.role, content: m.content }));
-}
-
-function addTyping() {
-  const row = el('div', 'msg assistant typing');
-  const bubble = el('div', 'bubble');
-  bubble.append(document.createTextNode('Cocoa sedang menyeduh'));
-  const dots = el('span', 'dots');
-  dots.innerHTML = '<i></i><i></i><i></i>';
-  bubble.append(dots);
-  row.append(bubble);
-  els.messages.append(row);
-  els.messages.scrollTop = els.messages.scrollHeight;
-  return row;
-}
-
-async function send(text) {
-  const clean = text.trim();
-  if (!clean || busy) return;
-  busy = true;
-  els.send.disabled = true;
-  els.input.value = '';
-  const empty = els.messages.querySelector('.empty');
-  if (empty) empty.remove();
-
-  const history = historyForApi();
-  messages.push({ role: 'user', content: clean });
-  save(STORE_KEY, messages.slice(-60));
-  renderMessage({ role: 'user', content: clean }, { scroll: true });
-
-  const typing = addTyping();
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: clean, history }),
-    });
-    const data = await res.json().catch(() => ({}));
-    typing.remove();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const meta = data.provider ? `lewat connector · ${data.model || data.provider}` : '';
-    const msg = { role: 'assistant', content: data.reply || '…', tools: data.toolEvents || [], meta };
-    messages.push(msg);
-    save(STORE_KEY, messages.slice(-60));
-    renderMessage(msg, { scroll: true });
-    refreshState();
+    const st = await api('/api/state');
+    applyState(st, { initial: true });
+    schedulePoll();
   } catch (err) {
-    typing.remove();
-    const msg = { role: 'assistant', content: `Duh, maaf — ada yang macet: ${err.message}`, error: true };
-    messages.push(msg);
-    save(STORE_KEY, messages.slice(-60));
-    renderMessage(msg, { scroll: true });
-    refreshHealth();
-  } finally {
-    busy = false;
-    els.send.disabled = false;
-    els.input.focus();
+    pushError(err);
+    renderOpening();
   }
+  renderOpening();
 }
 
-/* ------------------------------- wire up ------------------------------- */
-
-els.composer.addEventListener('submit', (e) => {
-  e.preventDefault();
-  send(els.input.value);
-});
-
-document.querySelectorAll('#suggestions button').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    els.input.value = btn.dataset.say || '';
-    send(els.input.value);
-  });
-});
-
-els.messages.addEventListener('click', async (e) => {
-  const btn = e.target.closest('button.x');
-  if (!btn) return;
-  const { kind, id } = btn.dataset;
-  const path = kind === 'memory' ? `/api/memory/${encodeURIComponent(id)}` : `/api/reminders/${encodeURIComponent(id)}`;
-  try {
-    await fetch(path, { method: 'DELETE' });
-    refreshState();
-  } catch {
-    /* ignore */
-  }
-});
-
-els.memoryForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const fact = els.memoryInput.value.trim();
-  if (!fact) return;
-  els.memoryInput.value = '';
-  try {
-    await fetch('/api/memory', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ fact }),
-    });
-    refreshState();
-  } catch {
-    /* ignore */
-  }
-});
-
-els.reminderForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const text = els.reminderInput.value.trim();
-  const when = els.reminderWhen.value;
-  if (!text || !when) return;
-  els.reminderInput.value = '';
-  try {
-    await fetch('/api/reminders', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, when: new Date(when).toISOString() }),
-    });
-    refreshState();
-  } catch {
-    /* ignore */
-  }
-});
-
-renderAll();
-load(SEEN_KEY, []).forEach((id) => seenInbox.add(id));
-refreshState({ initial: true });
-refreshHealth();
-setInterval(() => {
-  if (!document.hidden) refreshState();
-}, 10_000);
-setInterval(() => {
-  if (!document.hidden) refreshHealth();
-}, 60_000);
+boot();

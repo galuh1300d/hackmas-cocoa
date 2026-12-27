@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#b3222b" />
-    <title>☕ Cocoa — agen pribadimu di Sprite</title>
+    <meta name="theme-color" content="#7c141c" />
+    <meta name="description" content="Cocoa — a cozy personal AI companion on her own Fly.io Sprite who knits your memories and reminders into a gloriously ugly Christmas sweater." />
+    <title>Cocoa ☕ — the sweater that remembers you</title>
     <link rel="stylesheet" href="/style.css" />
     <link
       rel="icon"
@@ -17,74 +18,300 @@
     <div class="app">
       <header class="topbar">
         <div class="brand">
-          <span class="mug" aria-hidden="true">☕</span>
+          <span class="brand-mug" aria-hidden="true">☕</span>
           <div>
             <h1>Cocoa</h1>
-            <p class="tagline">teman AI pribadimu, tinggal di Sprite ☃️</p>
+            <p class="tagline" id="tagline">Your cozy AI companion on her own Fly.io Sprite</p>
           </div>
         </div>
-        <div id="chips" class="chips" aria-live="polite"></div>
+        <div class="top-actions">
+          <div class="lang-switch" role="group" aria-label="Language / Bahasa">
+            <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+            <button type="button" id="lang-id" data-lang="id" aria-pressed="false">ID</button>
+          </div>
+          <a class="top-link" id="repo-link" href="https://github.com/galuh1300d/hackmas-cocoa" target="_blank" rel="noopener noreferrer">Code &amp; demo</a>
+        </div>
       </header>
 
       <main class="layout">
-        <section class="chat card" aria-label="Obrolan">
-          <div id="briefing" class="briefing hidden" aria-live="polite"></div>
-          <div id="messages" class="messages" aria-live="polite"></div>
-          <form id="composer" class="composer" autocomplete="off">
-            <input
-              id="input"
-              type="text"
-              name="text"
-              placeholder="Tulis sesuatu untuk Cocoa…"
-              maxlength="2000"
-              aria-label="Pesan untuk Cocoa"
-            />
-            <button id="send" type="submit" aria-label="Kirim">Kirim ☕</button>
-          </form>
-          <div class="suggestions" id="suggestions">
-            <button type="button" data-say="Hai Cocoa, aku baru aja belajar bikin hot cocoa pakai kayu manis. Ingat ya!">🍫 Perkenalan</button>
-            <button type="button" data-say="Tolong ingatkan aku minum air putih 15 menit lagi">⏰ Pengingat</button>
-            <button type="button" data-say="Cari berita terbaru soal Fly.io Sprites hari ini">🔎 Cari web</button>
-            <button type="button" data-say="Apa aja yang kamu ingat tentang aku?">🧠 Ingatanku</button>
+        <!-- ─────────────── the living sweater ─────────────── -->
+        <section class="stage card" aria-labelledby="stage-h">
+          <h2 id="stage-h" class="sr-only">Cocoa's living sweater</h2>
+          <div class="sweater-box" id="sweater-box">
+            <svg id="sweater" class="sweater" viewBox="0 0 520 560" role="img" aria-labelledby="sw-title sw-desc">
+              <title id="sw-title">Cocoa's living Christmas sweater</title>
+              <desc id="sw-desc">A knitted cranberry, pine, cream and gold sweater with Cocoa the mug in the middle. Patches appear on it as Cocoa saves memories, sets reminders, gets her morning briefing or finds something with Exa.</desc>
+              <defs>
+                <path
+                  id="torsoPath"
+                  d="M196 104 C226 134 294 134 324 104 L382 124 L388 488 Q388 498 378 498 L142 498 Q132 498 132 488 L138 124 Z"
+                />
+                <clipPath id="clipTorso"><use href="#torsoPath" /></clipPath>
+                <linearGradient id="vshade" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#000" stop-opacity=".16" />
+                  <stop offset=".22" stop-color="#000" stop-opacity="0" />
+                  <stop offset=".8" stop-color="#000" stop-opacity="0" />
+                  <stop offset="1" stop-color="#000" stop-opacity=".16" />
+                </linearGradient>
+
+                <!-- V-stitch knit texture -->
+                <pattern id="knit" width="12" height="10" patternUnits="userSpaceOnUse">
+                  <path d="M1 1 L6 7 L11 1" fill="none" stroke="#ffffff" stroke-opacity=".17" stroke-width="1.6" stroke-linecap="round" />
+                  <path d="M-5 6 L0 12 L5 6 M7 6 L12 12 L17 6" fill="none" stroke="#000000" stroke-opacity=".10" stroke-width="1.2" />
+                </pattern>
+
+                <!-- Fair Isle diamonds: cranberry, cream, pine, gold -->
+                <pattern id="isle" width="40" height="26" patternUnits="userSpaceOnUse">
+                  <rect width="40" height="26" fill="#b3222b" />
+                  <path d="M20 1.5 L31.5 13 L20 24.5 L8.5 13 Z" fill="#f4e3c1" />
+                  <path d="M20 7 L26 13 L20 19 L14 13 Z" fill="#1f5c46" />
+                  <circle cx="20" cy="13" r="2.5" fill="#e3b341" />
+                  <circle cx="0" cy="13" r="2.9" fill="#e3b341" />
+                  <circle cx="40" cy="13" r="2.9" fill="#e3b341" />
+                  <path d="M5 4 L9 8 M35 4 L31 8 M5 22 L9 18 M35 22 L31 18" stroke="#e3b341" stroke-width="2.4" stroke-linecap="round" fill="none" />
+                </pattern>
+
+                <!-- zig-zag hem band -->
+                <pattern id="zig" width="28" height="18" patternUnits="userSpaceOnUse">
+                  <rect width="28" height="18" fill="#1f5c46" />
+                  <path d="M0 15 L7 4 L14 15 L21 4 L28 15" fill="none" stroke="#e3b341" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+                  <circle cx="0" cy="15" r="1.5" fill="#f4e3c1" />
+                  <circle cx="14" cy="15" r="1.5" fill="#f4e3c1" />
+                  <circle cx="28" cy="15" r="1.5" fill="#f4e3c1" />
+                </pattern>
+
+                <!-- asymmetric sleeve stripes -->
+                <pattern id="stripesL" width="30" height="30" patternUnits="userSpaceOnUse" patternTransform="rotate(24)">
+                  <rect width="30" height="30" fill="#b3222b" />
+                  <rect y="0" width="30" height="8" fill="#e3b341" />
+                  <rect y="12" width="30" height="4" fill="#f4e3c1" />
+                  <rect y="20" width="30" height="6" fill="#1f5c46" />
+                </pattern>
+                <pattern id="stripesR" width="30" height="30" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+                  <rect width="30" height="30" fill="#1f5c46" />
+                  <rect y="0" width="30" height="6" fill="#f4e3c1" />
+                  <rect y="10" width="30" height="4" fill="#b3222b" />
+                  <rect y="18" width="30" height="8" fill="#e3b341" />
+                </pattern>
+
+                <!-- ribbing -->
+                <pattern id="rib" width="6" height="10" patternUnits="userSpaceOnUse">
+                  <rect width="6" height="10" fill="#1f5c46" />
+                  <rect x="1.6" width="2" height="10" fill="#2c7358" />
+                </pattern>
+                <pattern id="ribCream" width="6" height="10" patternUnits="userSpaceOnUse">
+                  <rect width="6" height="10" fill="#f4e3c1" />
+                  <rect x="1.6" width="2" height="10" fill="#dcc59c" />
+                </pattern>
+              </defs>
+
+              <ellipse cx="260" cy="542" rx="170" ry="11" fill="#000" opacity=".18" />
+
+              <!-- left sleeve (cranberry / gold / cream / pine) -->
+              <g>
+                <path d="M138 124 C104 152 66 254 30 360 L86 384 C106 334 128 290 148 254 Z" fill="url(#stripesL)" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+                <path d="M138 124 C104 152 66 254 30 360 L86 384 C106 334 128 290 148 254 Z" fill="url(#knit)" />
+                <path d="M30 360 L86 384 L80 404 L24 380 Z" fill="url(#ribCream)" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+              </g>
+              <!-- right sleeve (pine / cream / cranberry / gold) -->
+              <g>
+                <path d="M382 124 C416 152 454 254 490 360 L434 384 C414 334 392 290 372 254 Z" fill="url(#stripesR)" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+                <path d="M382 124 C416 152 454 254 490 360 L434 384 C414 334 392 290 372 254 Z" fill="url(#knit)" />
+                <path d="M490 360 L434 384 L440 404 L496 380 Z" fill="url(#ribCream)" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+              </g>
+
+              <!-- torso -->
+              <use href="#torsoPath" fill="#b3222b" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+              <use href="#torsoPath" fill="url(#knit)" />
+              <g clip-path="url(#clipTorso)">
+                <rect x="120" y="146" width="280" height="26" fill="url(#isle)" />
+                <rect x="120" y="146" width="280" height="26" fill="url(#knit)" />
+                <rect x="120" y="438" width="280" height="20" fill="url(#zig)" />
+                <rect x="120" y="438" width="280" height="20" fill="url(#knit)" />
+                <rect x="120" y="120" width="280" height="380" fill="url(#vshade)" />
+              </g>
+
+              <!-- ribbed hem -->
+              <path d="M132 490 L388 490 L388 512 Q388 526 374 526 L146 526 Q132 526 132 512 Z" fill="url(#rib)" stroke="#7c141c" stroke-width="2.5" stroke-linejoin="round" />
+              <!-- ribbed collar -->
+              <path d="M190 100 C224 134 296 134 330 100" fill="none" stroke="#1f5c46" stroke-width="20" stroke-linecap="round" />
+              <path d="M190 100 C224 134 296 134 330 100" fill="none" stroke="#2c7358" stroke-width="13" stroke-linecap="round" stroke-dasharray="2 7" />
+
+              <!-- ☕ Cocoa the mug, intarsia-knitted in the middle -->
+              <g id="cocoa-mug" transform="translate(260 306)">
+                <ellipse cx="0" cy="48" rx="40" ry="6" fill="#000" opacity=".18" />
+                <path d="M40 -8 C62 -8 62 28 40 28" fill="none" stroke="#f4e3c1" stroke-width="10" stroke-linecap="round" />
+                <path d="M40 -8 C62 -8 62 28 40 28" fill="none" stroke="#7c141c" stroke-width="2" stroke-linecap="round" opacity=".22" />
+                <rect x="-46" y="-44" width="92" height="86" rx="14" fill="#f4e3c1" stroke="#7c141c" stroke-width="2.5" />
+                <ellipse cx="0" cy="-42" rx="42" ry="10" fill="#5b2f1d" stroke="#7c141c" stroke-width="2" />
+                <circle cx="-14" cy="-19" r="3.4" fill="#3b1d12" />
+                <circle cx="14" cy="-19" r="3.4" fill="#3b1d12" />
+                <circle cx="-23" cy="-12" r="4" fill="#e78b8b" opacity=".6" />
+                <circle cx="23" cy="-12" r="4" fill="#e78b8b" opacity=".6" />
+                <path d="M-9 -11 Q0 -3 9 -11" fill="none" stroke="#3b1d12" stroke-width="2.4" stroke-linecap="round" />
+                <rect x="-45" y="6" width="90" height="16" fill="#b3222b" />
+                <path d="M-45 9 h90" stroke="#e3b341" stroke-width="2" stroke-dasharray="4 4" />
+                <path d="M-45 19 h90" stroke="#e3b341" stroke-width="2" stroke-dasharray="4 4" />
+                <path d="M0 40 C-6 35 -13 33 -13 28 C-13 23 -6 23 0 29 C6 23 13 23 13 28 C13 33 6 35 0 40 Z" fill="#b3222b" />
+              </g>
+
+              <!-- patch: cinnamon stick (a saved memory) -->
+              <g transform="translate(294 270) rotate(22)">
+                <g id="p-memory" class="patch off" data-patch="memory" tabindex="-1" role="button" aria-label="Memory patch: cinnamon stick">
+                  <circle class="ring" r="26" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <rect x="-6" y="-40" width="12" height="48" rx="5" fill="#c98a4b" stroke="#8a5a2b" stroke-width="2" />
+                  <path d="M-2 -34 C2 -30 -2 -26 1 -22 M2 -18 C-1 -14 2 -10 0 -6" fill="none" stroke="#8a5a2b" stroke-width="1.6" stroke-linecap="round" />
+                  <path d="M-3 -36 L-3 -2" stroke="#e7b47c" stroke-width="2.2" stroke-linecap="round" opacity=".8" />
+                </g>
+              </g>
+
+              <!-- patch: marshmallows (a reminder delivered) -->
+              <g transform="translate(234 258) rotate(-8)">
+                <g id="p-fired" class="patch off" data-patch="fired" tabindex="-1" role="button" aria-label="Delivered reminder: marshmallows">
+                  <circle class="ring" r="26" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <rect x="-17" y="-9" width="21" height="15" rx="4" fill="#fff9ee" stroke="#d9c39a" stroke-width="1.6" />
+                  <rect x="6" y="-5" width="19" height="14" rx="4" fill="#fff9ee" stroke="#d9c39a" stroke-width="1.6" transform="rotate(14 15 2)" />
+                </g>
+              </g>
+
+              <!-- patch: bell (a reminder) -->
+              <g transform="translate(338 234)">
+                <g id="p-reminder" class="patch bell off" data-patch="reminder" tabindex="-1" role="button" aria-label="Reminder patch: bell">
+                  <circle class="ring" r="27" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <path d="M0 -26 L0 -18" stroke="#e3b341" stroke-width="3" stroke-linecap="round" />
+                  <circle cx="0" cy="-27" r="4" fill="none" stroke="#e3b341" stroke-width="2.5" />
+                  <path d="M0 -18 C9 -18 12 -8 12 0 L17 8 L-17 8 L-12 0 C-12 -8 -9 -18 0 -18 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="2" stroke-linejoin="round" />
+                  <circle cx="0" cy="11" r="4.2" fill="#9a6b12" />
+                  <path d="M-7 -2 C-7 -8 -4 -12 0 -13" fill="none" stroke="#fff6e5" stroke-width="2" stroke-linecap="round" opacity=".7" />
+                </g>
+                <text id="bell-tag" class="patch-tag" x="0" y="35" text-anchor="middle" hidden></text>
+              </g>
+
+              <!-- patches: stars (something found via Exa) -->
+              <g transform="translate(186 222)">
+                <g id="p-search-0" class="patch star off" data-patch="search" data-slot="0" tabindex="-1" role="button" aria-label="Search patch: star">
+                  <circle class="ring" r="22" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <path d="M0 -16 L4.7 -5.2 L16.2 -4.6 L7.3 3.2 L9.9 14.8 L0 8.6 L-9.9 14.8 L-7.3 3.2 L-16.2 -4.6 L-4.7 -5.2 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="1.8" stroke-linejoin="round" />
+                </g>
+              </g>
+              <g transform="translate(332 190)">
+                <g id="p-search-1" class="patch star off" data-patch="search" data-slot="1" tabindex="-1" role="button" aria-label="Search patch: star">
+                  <circle class="ring" r="22" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <path d="M0 -16 L4.7 -5.2 L16.2 -4.6 L7.3 3.2 L9.9 14.8 L0 8.6 L-9.9 14.8 L-7.3 3.2 L-16.2 -4.6 L-4.7 -5.2 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="1.8" stroke-linejoin="round" />
+                </g>
+              </g>
+              <g transform="translate(180 398)">
+                <g id="p-search-2" class="patch star off" data-patch="search" data-slot="2" tabindex="-1" role="button" aria-label="Search patch: star">
+                  <circle class="ring" r="22" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <path d="M0 -16 L4.7 -5.2 L16.2 -4.6 L7.3 3.2 L9.9 14.8 L0 8.6 L-9.9 14.8 L-7.3 3.2 L-16.2 -4.6 L-4.7 -5.2 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="1.8" stroke-linejoin="round" />
+                </g>
+              </g>
+              <g transform="translate(338 396)">
+                <g id="p-search-3" class="patch star off" data-patch="search" data-slot="3" tabindex="-1" role="button" aria-label="Search patch: star">
+                  <circle class="ring" r="22" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <path d="M0 -16 L4.7 -5.2 L16.2 -4.6 L7.3 3.2 L9.9 14.8 L0 8.6 L-9.9 14.8 L-7.3 3.2 L-16.2 -4.6 L-4.7 -5.2 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="1.8" stroke-linejoin="round" />
+                </g>
+              </g>
+
+              <!-- patch: sunrise (the 07:00 morning briefing, owner only) -->
+              <g transform="translate(260 198)">
+                <g id="p-briefing" class="patch sun off" data-patch="briefing" tabindex="-1" role="button" aria-label="Briefing patch: sunrise">
+                  <circle class="ring" r="28" fill="none" stroke="#fff6e5" stroke-width="2.5" stroke-dasharray="4 5" />
+                  <g stroke="#e3b341" stroke-width="3.4" stroke-linecap="round">
+                    <path d="M0 -20 L0 -26" />
+                    <path d="M14 -14 L19 -19" />
+                    <path d="M-14 -14 L-19 -19" />
+                    <path d="M21 0 L27 0" />
+                    <path d="M-21 0 L-27 0" />
+                  </g>
+                  <path d="M-16 8 A16 16 0 0 1 16 8 Z" fill="#e3b341" stroke="#9a6b12" stroke-width="2" stroke-linejoin="round" />
+                  <path d="M-26 8 L26 8" stroke="#f4e3c1" stroke-width="3" stroke-linecap="round" />
+                </g>
+              </g>
+            </svg>
+
+            <!-- evidence popover for a clicked patch -->
+            <div id="patch-pop" class="patch-pop" role="dialog" aria-modal="false" aria-labelledby="patch-pop-title" hidden>
+              <button type="button" id="patch-pop-close" class="patch-pop-close" aria-label="Close">×</button>
+              <h3 id="patch-pop-title"></h3>
+              <div id="patch-pop-body"></div>
+            </div>
+          </div>
+
+          <div class="stage-status" aria-live="polite">
+            <p id="countdown" class="countdown" hidden></p>
+            <p id="stage-note" class="stage-note">Every memory knits a stitch. Every reminder gets a bell.</p>
           </div>
         </section>
 
-        <aside class="side">
-          <section class="card panel">
-            <h2>🧠 Dinding Ingatan</h2>
-            <ul id="memory-list" class="list"></ul>
-            <form id="memory-form" class="mini-form">
-              <input id="memory-input" type="text" placeholder="Tambah fakta tentang aku…" maxlength="280" />
-              <button type="submit" aria-label="Simpan">＋</button>
-            </form>
-          </section>
+        <!-- ─────────────── chat ─────────────── -->
+        <section class="chat card" aria-label="Chat with Cocoa">
+          <article id="briefing" class="briefing" hidden aria-live="polite"></article>
 
-          <section class="card panel">
-            <h2>⏰ Pengingat</h2>
-            <ul id="reminder-list" class="list"></ul>
-            <form id="reminder-form" class="mini-form">
-              <input id="reminder-input" type="text" placeholder="Apa yang diingatkan?" maxlength="200" />
-              <input id="reminder-when" type="datetime-local" />
-              <button type="submit" aria-label="Pasang">＋</button>
-            </form>
-          </section>
+          <div id="delivered" class="delivered" hidden aria-live="polite"></div>
 
-          <section class="card panel tiny">
-            <h2>☃️ Tentang Cocoa</h2>
-            <p>
-              Aku tinggal di Sprite Linux milikku sendiri di Fly.io — tidur saat sepi, bangun saat dipanggil.
-              Ingatanku tersimpan di disk Sprite. Untuk mencari di web dan memanggil model, aku lewat
-              <strong>Sprites connector</strong>; kuncinya tetap di Fly, tidak pernah menyentuh Sprite-ku.
+          <div id="opening" class="opening">
+            <h2 id="open-title">The sweater that remembers you.</h2>
+            <p id="open-sub" class="open-sub">
+              Cocoa lives on her own Fly.io Sprite. Tell her something worth keeping and she knits it into a gloriously ugly Christmas sweater — every memory a stitch, every reminder a bell. Close the tab: the Sprite keeps your reminder.
             </p>
-          </section>
-        </aside>
+            <div class="cta">
+              <button type="button" id="btn-knit" class="btn primary">🧶 Knit my first reminder</button>
+              <button type="button" id="btn-recipe" class="btn ghost" hidden>🔎 Find a cocoa recipe</button>
+            </div>
+            <p id="will-send" class="will-send"></p>
+            <p id="open-alt" class="open-alt">…or just say hi to Cocoa below.</p>
+          </div>
+
+          <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+          <form id="composer" class="composer" autocomplete="off">
+            <label class="sr-only" for="input">Message for Cocoa</label>
+            <input id="input" name="text" type="text" maxlength="2000" placeholder="Tell Cocoa something worth remembering…" autocomplete="off" />
+            <button id="send" type="submit" class="btn send">Send</button>
+          </form>
+          <p id="hint" class="hint">
+            Cocoa checks her Sprite every 15&nbsp;s while she is awake, and a 5-minute Sprites automation checks while she sleeps — a reminder can arrive a little late.
+          </p>
+        </section>
       </main>
 
+      <!-- ─────────────── about ─────────────── -->
+      <section class="about" aria-label="How Cocoa works">
+        <article class="card mini">
+          <h2 id="about-1-h">🧶 A Sprite with a wardrobe</h2>
+          <p id="about-1">
+            Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.
+          </p>
+        </article>
+        <article class="card mini">
+          <h2 id="about-2-h">🔑 Keys stay in Fly</h2>
+          <p id="about-2">
+            Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts and upcoming reminders are sent to the model provider, and search queries to Exa — nothing else.
+          </p>
+        </article>
+        <article class="card mini" id="sample-card">
+          <h2 id="sample-label">Sample morning briefing</h2>
+          <p id="sample-note"></p>
+          <blockquote id="sample-text"></blockquote>
+        </article>
+      </section>
+
       <footer class="footer">
-        <span>☕ Dibuat untuk Hack-mas 2026 · Fly.io Sprites</span>
+        <p id="footer-note">
+          Demo sessions live in this browser only and expire after 24 hours of inactivity — one browser, one sweater. Nothing here is shared with other visitors.
+        </p>
+        <div class="footer-row">
+          <span>☕ Built for Hack-mas 2026 · Fly.io Sprites</span>
+          <span class="footer-links">
+            <a href="/media/cocoa-demo.mp4" id="video-link" target="_blank" rel="noopener noreferrer">Watch the 36s demo</a>
+            <button type="button" id="btn-reset" class="linklike">Start over</button>
+          </span>
+        </div>
       </footer>
     </div>
 
+    <noscript><p class="noscript">Cocoa's sweater needs JavaScript to be knitted. Please enable it.</p></noscript>
     <script src="/app.js" type="module"></script>
   </body>
 </html>

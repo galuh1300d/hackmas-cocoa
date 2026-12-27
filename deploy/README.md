@@ -18,18 +18,53 @@ Environment:
   `../coarena-chat/.env.local` if present. They are sent only to the Sprites
   connector API and are never written into the Sprite.
 * `ENV_FILE` — an alternative env file to load the keys from.
+* `COCOA_OWNER_KEY` — optional. If unset, `03-push-and-serve.sh` generates a
+  random owner key the first time and keeps it in `deploy/.state/config.json`
+  on later runs. The owner key only guards the owner's private session (the
+  07:00 briefing and the data imported from v1); guests never need it.
 
 What ends up where:
 
 | Where | What |
 | --- | --- |
 | Fly organization connectors | The API keys (encrypted), two connectors: `cocoa-llm` (custom API → Groq) and `cocoa-exa` (Exa). Access policy: `allow_all: false`, `name_prefix: cocoa`, endpoints limited to `/chat/completions` + `/models` and `/search` + `/contents`. |
-| Sprite `/home/sprite/cocoa/data/config.json` | Connector **ids** and model name only — no secrets. |
+| Sprite `/home/sprite/cocoa/data/config.json` | Connector **ids**, model name, `ownerKey` and optional `limits` overrides. No provider API key ever lives here. |
+| Sprite `/home/sprite/cocoa/data/cocoa.db` | SQLite database (Node's built-in `node:sqlite`): sessions, memories, reminders, inbox, sweater stitches, briefings. Created on first start. |
+| Sprite `/home/sprite/cocoa/data/*.json` | v1 files (`memory.json`, `reminders.json`, `inbox.json`, `briefing.json`). Left untouched and imported once into the owner's session on first start of v2. |
 | Sprite service `http` | `node server.mjs` on port 8080, restart always. |
 | Sprite automations | `morning-briefing` (`0 7 * * *` Asia/Jakarta, exec + `sleep_if_woken`) and `reminder-heartbeat` (`*/5 * * * *`). |
 
 `deploy/.state/` is git-ignored and holds the API responses, connector ids and
 the generated config from the last run.
+
+## Upgrading a live Sprite from v1 (JSON files) to v2 (SQLite)
+
+1. Keep v1 running. Take a copy of the old files out of the Sprite:
+   `fly sprites exec -s cocoa -- tar czf /tmp/cocoa-v1-data.tgz -C /home/sprite/cocoa data`
+   then `fly sprites file pull` it (or `fly sprites exec ... cat`). Old data is
+   never deleted by the upgrade — the JSON files stay where they are.
+2. Run `deploy/03-push-and-serve.sh` from a checkout that has `deploy/.state/`
+   (so the connector ids are reused). The script overwrites `server.mjs`,
+   `lib/`, `scripts/`, `public/` and rewrites `data/config.json` (adding an
+   owner key). The Sprite restarts the `http` service automatically.
+3. On first start, v2 imports `memory.json`, `reminders.json` and
+   `inbox.json` **once** into the owner session (`owner_sid` in the `meta`
+   table) and records the outcome in `meta.legacy_import`. Already-fired
+   reminders stay in the inbox; upcoming ones keep their original time.
+4. Open `https://cocoa-cambj.sprites.app/?owner=<ownerKey>` once to set the
+   owner cookie — that browser then sees the owner's sweater, memories and
+   briefing. Everybody else is a guest with a fresh, empty sweater.
+5. `04-automation.sh` does not need to be re-run: both automation commands
+   (`scripts/briefing.mjs`, `lib/tick.mjs`) keep the same paths, and the
+   briefing script now writes into SQLite for the owner session.
+
+### Rollback
+
+Code rollback is a plain redeploy of `b149c1c` (v1): the v1 JSON files were
+never modified, so v1 picks up the pre-upgrade memories and reminders. Anything
+created while v2 was live lives only in `cocoa.db` (kept on disk) — copy it out
+before rolling back if it matters. To re-import later, delete the
+`legacy_import` row from `meta` after restoring the JSON files.
 
 ## Checking it worked
 
@@ -54,3 +89,6 @@ key off the Sprite):
 fly sprites exec -s cocoa -- /bin/sh -c \
   'curl -sS http://sprite.internal/v1/gateway/list | head -c 2000'
 ```
+
+> Note: `node:sqlite` prints an `ExperimentalWarning` on Node 26 — it is
+> harmless and only appears in the service log.
