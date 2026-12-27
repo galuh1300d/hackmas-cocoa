@@ -201,6 +201,12 @@ async function main() {
   check('set_reminder returned a unique reminder id', Boolean(remId && /^r_[0-9a-f]{12}$/.test(remId)), JSON.stringify(remEvent?.result || {}));
 
   console.log('7. rate limit: one turn at a time per session');
+  // Warm the client's connection pool with two parallel GETs first. Without
+  // this, the very first parallel pair can be serialized onto one connection
+  // (the second request only leaves the client after the first completes); if
+  // the provider then answers in under the 1.5 s cooldown the server never sees
+  // two turns at once. With two connections open the two chats really overlap.
+  await Promise.all([B.api('/api/state'), B.api('/api/state')]);
   const [r1, r2] = await Promise.all([
     B.api('/api/chat', { method: 'POST', body: { text: 'Hi Cocoa!', history: [] } }),
     B.api('/api/chat', { method: 'POST', body: { text: 'Hello again!', history: [] } }),
@@ -527,7 +533,13 @@ async function main() {
     const traversal = await rawGet(G, '/api/documents/..%2F..%2Fetc%2Fpasswd');
     check('path traversal in a document id → 404', traversal.status === 404, `got ${traversal.status}`);
     const malformed = await rawGet(G, '/api/documents/%E0%A4%A');
-    check('malformed percent-encoding in a document id → 404 (not 500)', malformed.status === 404, `got ${malformed.status}`);
+    // Locally Node returns Cocoa's JSON 404 (decodeURIComponent throws → id '').
+    // On the live Sprite the edge proxy rejects the invalid UTF-8 URL itself
+    // with a plain-text 502 Bad Gateway before it reaches Cocoa — never a 500,
+    // never a 200 and never any document bytes.
+    const malformedBody = malformed.buf.toString('utf8');
+    const malformedHandler = malformed.status === 404 || (malformed.status === 502 && /^Bad Gateway\s*$/i.test(malformedBody));
+    check('malformed percent-encoding in a document id → 404 from Cocoa (502 edge rejection on the Sprite), never 500 or a file', malformedHandler && !/PK\x03\x04|%PDF|word\/document/.test(malformedBody), `got ${malformed.status} ${malformedBody.slice(0, 60)}`);
     const gState = await G.api('/api/state');
     const listed = gState.json?.documents || [];
     check('state lists exactly the documents created, newest first', listed.length === made.length && listed.map((d) => d.id).join(',') === made.map((d) => d.id).reverse().join(','), listed.map((d) => d.kind).join(','));
