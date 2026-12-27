@@ -111,6 +111,18 @@ Same Sprite, same URL, same three connectors, same `http` service and automation
 
 **Rollback:** redeploy `7b2803d` (documents + Coarena, no uploads) with step 2 — the `documents` table and its `text`/`source` columns are additive and ignored by older code, so existing uploads simply stop being listed; nothing on disk is deleted. The Sprite's `data/config.json` needs no change.
 
+## Releasing the PowerPoint revision (27 Dec 2026)
+
+Same Sprite, same URL, same three connectors, same `http` service and automations — **step 3 only** (no connector script needed, no database change: `documents` already stores any `kind` and `mime`).
+
+1. **Git:** fast-forward `main` to the release commit and push `main` (`galuh1300d/hackmas-cocoa`).
+2. **Push and restart:** `deploy/03-push-and-serve.sh` from the original checkout (the one holding `deploy/.state/`). It pushes `server.mjs`, `lib/` (`docs.mjs`, `extract.mjs`, `tools.mjs`, `store.mjs`, `agent.mjs`, `i18n.mjs`), `scripts/`, `public/`, `demo/` and `README.md`, then restarts the `http` service. Existing rows in `cocoa.db` are untouched.
+3. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — `ok: true`, `process: "up"`, three connectors `connected`, `llm` Coarena first and Groq second.
+4. **Live API check:** `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app` — section 14 now includes a fourth turn asking for a PowerPoint file, and section 15 uploads a real `.pptx`; on the live Sprite the local-only payload checks are skipped, so the expected line is `N passed, 0 failed, 12 skipped`.
+5. **Live model smoke:** `node live-smoke-pptx.mjs` (outside the repo) asks the real Coarena model for a 4-slide Indonesian deck, downloads the `.pptx`, then uploads a real `.pptx` and asks for a Word summary, and resets the guest session.
+
+**Rollback (PowerPoint only):** redeploy `46822b6` (uploads release, no `.pptx` builder or `.pptx` uploads) with step 2. Documents already made as `.pptx` stay downloadable (the download route serves any owned document by its stored MIME type); they simply are not listed under the older make tool. No data is deleted and `data/config.json` needs no change.
+
 ## Checking it worked
 
 ```bash

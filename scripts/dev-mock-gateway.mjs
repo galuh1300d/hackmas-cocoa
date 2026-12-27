@@ -126,7 +126,18 @@ function scriptCompletion(body) {
     const asksWord = toolNames.has('make_document') && /\b(word|docx|doc)\b/.test(tl);
     const asksExcel = toolNames.has('make_document') && /\b(excel|xlsx|spreadsheet)\b/.test(tl);
     const asksPdf = toolNames.has('make_document') && /\bpdf\b/.test(tl);
-    if (asksExcel) {
+    const asksPptx = toolNames.has('make_document') && /\b(pptx|ppt|powerpoint|presentation|presentasi|slide|slides|deck)\b/.test(tl);
+    if (asksPptx && !asksExcel && !asksPdf && !asksWord) {
+      attachedCalls.push(
+        toolCall('make_document', {
+          kind: 'pptx',
+          title: id ? 'Presentasi Dokumen' : 'Document Deck',
+          slides: id
+            ? [{ title: 'Dokumen Ini', subtitle: 'Ringkasan singkat', bullets: [] }, { title: 'Poin Penting', bullets: ['Kopi hangat', 'Susu', 'Gula'] }]
+            : [{ title: 'This Document', subtitle: 'A short summary', bullets: [] }, { title: 'Key Points', bullets: ['Warm coffee', 'Milk', 'Sugar'] }],
+        })
+      );
+    } else if (asksExcel) {
       attachedCalls.push(
         toolCall('make_document', {
           kind: 'xlsx',
@@ -158,7 +169,7 @@ function scriptCompletion(body) {
   // Document requests (scripted): a real make_document call in the requested format.
   const wantsDoc =
     toolNames.has('make_document') &&
-    /\b(document|dokumen|word|docx|excel|xlsx|spreadsheet|pdf|file|berkas|surat|laporan|report)\b|tabel|table/.test(lower) &&
+    /\b(document|dokumen|word|docx|excel|xlsx|spreadsheet|pptx|ppt|powerpoint|presentasi|presentation|slide|slides|deck|pdf|file|berkas|surat|laporan|report)\b|tabel|table/.test(lower) &&
     !/what do you remember|apa aja yang kamu ingat|apa yang kamu ingat/.test(lower);
   const wantsSearch = !wantsDoc && (isRecipe || /web_search|search|berita|news|fly\.io|look up|cari tahu|carikan/.test(lower));
   const wantsReminder = /remind|ingatkan|pengingat|reminder/.test(lower);
@@ -187,9 +198,31 @@ function scriptCompletion(body) {
     calls.push(toolCall('web_search', { query: q, num_results: 3 }));
   }
   if (wantsDoc) {
-    const isXlsx = /excel|xlsx|spreadsheet|belanja|grocery|budget|anggaran|tabel|table/.test(lower) && !/\bpdf\b|\bword\b|docx/.test(lower);
-    const isPdf = /\bpdf\b/.test(lower) && !isXlsx;
-    if (isXlsx) {
+    const isPptx = /\b(pptx|ppt|powerpoint|presentasi|presentation|slide|slides|deck)\b/.test(lower) && !/\bpdf\b|\bword\b|docx|excel|xlsx/.test(lower);
+    const isXlsx = /excel|xlsx|spreadsheet|belanja|grocery|budget|anggaran|tabel|table/.test(lower) && !/\bpdf\b|\bword\b|docx|\bpptx\b|\bppt\b|powerpoint|presentasi|presentation|\bslides?\b|\bdeck\b/.test(lower);
+    const isPdf = /\bpdf\b/.test(lower) && !isXlsx && !isPptx;
+    if (isPptx) {
+      calls.push(
+        toolCall('make_document', {
+          kind: 'pptx',
+          title: id ? 'Presentasi Kopi Nusantara' : 'Kopi Nusantara Deck',
+          filename: id ? 'presentasi-kopi-nusantara' : 'kopi-nusantara-deck',
+          slides: id
+            ? [
+                { title: 'Kopi Nusantara', subtitle: 'Presentasi singkat 2027', bullets: [] },
+                { title: 'Masalah', bullets: ['Kedai sulit dapat biji segar', 'Petani menjual murah'] },
+                { title: 'Solusi', bullets: ['Langganan biji mingguan', 'Sumber langsung dari petani'] },
+                { title: 'Terima kasih', subtitle: 'Ada pertanyaan?', bullets: [] },
+              ]
+            : [
+                { title: 'Kopi Nusantara', subtitle: 'A short deck for 2027', bullets: [] },
+                { title: 'The Problem', bullets: ['Cafés struggle to get fresh beans', 'Farmers sell too cheaply'] },
+                { title: 'Our Solution', bullets: ['A weekly roasted-bean subscription', 'Direct sourcing from farmers'] },
+                { title: 'Thank you', subtitle: 'Any questions?', bullets: [] },
+              ],
+        })
+      );
+    } else if (isXlsx) {
       calls.push(
         toolCall('make_document', {
           kind: 'xlsx',

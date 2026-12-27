@@ -719,6 +719,81 @@ test('docs: docx is a valid OOXML zip with title, headings, bullets and escaped 
   assert.equal(built.blocks, 6);
 });
 
+test('docs: pptx is a valid PowerPoint package with a slide per idea and escaped text', () => {
+  const built = docs.createPptx({
+    title: 'Rencana Bisnis Kopi Nusantara',
+    filename: 'rencana-bisnis-kopi-nusantara',
+    slides: [
+      { title: 'Kopi Nusantara', subtitle: 'Rencana bisnis 2027', bullets: [] },
+      { title: 'Masalah', bullets: ['Kedai sulit dapat biji segar', 'Petani <b>jual murah</b> & cepat', 'Pelanggan tidak tahu asal biji'] },
+      { title: 'Solusi', bullets: ['Langganan mingguan', 'Sumber dari 12 petani Gayo'] },
+    ],
+    now: new Date('2026-12-27T08:00:00Z'),
+  });
+  assert.equal(built.format, 'pptx');
+  assert.equal(built.title, 'Rencana Bisnis Kopi Nusantara');
+  assert.equal(built.filename, 'rencana-bisnis-kopi-nusantara.pptx');
+  assert.equal(built.mime, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  assert.equal(built.slides, 3);
+  assert.equal(built.bullets, 5);
+  assert.equal(built.bytes.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
+  const files = unzip(built.bytes);
+  for (const name of [
+    '[Content_Types].xml', '_rels/.rels', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels',
+    'ppt/slideMasters/slideMaster1.xml', 'ppt/slideMasters/_rels/slideMaster1.xml.rels',
+    'ppt/slideLayouts/slideLayout1.xml', 'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+    'ppt/theme/theme1.xml', 'ppt/presProps.xml', 'ppt/viewProps.xml',
+    'ppt/slides/slide1.xml', 'ppt/slides/slide2.xml', 'ppt/slides/slide3.xml',
+    'ppt/slides/_rels/slide1.xml.rels', 'docProps/core.xml', 'docProps/app.xml',
+  ]) {
+    assert.ok(files[name], `pptx contains ${name}`);
+  }
+  assert.ok(!files['ppt/slides/slide4.xml'], 'no extra slide part');
+  // Every part is well-formed XML.
+  for (const [name, buf] of Object.entries(files)) if (name.endsWith('.xml') || name.endsWith('.rels')) assertXmlEscaped(buf.toString('utf8'), name);
+  const pres = files['ppt/presentation.xml'].toString('utf8');
+  assert.match(pres, /<p:sldSz cx="12192000" cy="6858000"\/>/);
+  assert.equal((pres.match(/<p:sldId /g) || []).length, 3);
+  const rels = files['ppt/_rels/presentation.xml.rels'].toString('utf8');
+  assert.match(rels, /Id="rId2" Type="[^"]+\/slide" Target="slides\/slide1.xml"/);
+  assert.match(rels, /Id="rId4" Type="[^"]+\/slide" Target="slides\/slide3.xml"/);
+  assert.match(files['[Content_Types].xml'].toString('utf8'), /presentationml\.presentation\.main\+xml/);
+  const s1 = files['ppt/slides/slide1.xml'].toString('utf8');
+  assert.match(s1, /Kopi Nusantara/);
+  assert.match(s1, /Rencana bisnis 2027/);
+  assert.ok(!/<a:buChar /.test(s1), 'cover slide has no bullets');
+  const s2 = files['ppt/slides/slide2.xml'].toString('utf8');
+  assert.match(s2, /<a:buChar char="•"\/>/);
+  assert.match(s2, /Petani &lt;b&gt;jual murah&lt;\/b&gt; &amp; cepat/);
+  assert.ok(!/Petani <b>/.test(s2));
+  assert.match(files['ppt/slides/slide3.xml'].toString('utf8'), /3 \/ 3/);
+  assert.match(files['docProps/core.xml'].toString('utf8'), /<dc:title>Rencana Bisnis Kopi Nusantara<\/dc:title>/);
+});
+
+test('docs: pptx accepts Markdown-ish content and rejects empty or oversized decks', async () => {
+  const code = (fn, expected) => assert.throws(fn, (e) => e.code === expected);
+  const fromContent = docs.buildDocument('pptx', {
+    title: 'Deck',
+    content: '# Pembuka\n- Satu\n- Dua\n\n## Penutup\n- Selesai',
+  });
+  assert.equal(fromContent.slides, 2);
+  assert.equal(fromContent.bullets, 3);
+  const ex = await import('../lib/extract.mjs');
+  const text = ex.extractDocument('pptx', fromContent.bytes).text;
+  assert.match(text, /## Pembuka\n- Satu\n- Dua/);
+  assert.match(text, /## Penutup\n- Selesai/);
+  code(() => docs.buildDocument('pptx', { title: 'Kosong' }), 'slides_required');
+  code(() => docs.buildDocument('pptx', { title: 'Kosong', slides: [] }), 'slides_required');
+  code(() => docs.buildDocument('pptx', { title: 'Aneh', slides: ['bukan objek', 5] }), 'slide_invalid');
+  code(() => docs.buildDocument('pptx', { title: 'Kosong', slides: [{ title: '   ', bullets: [] }] }), 'slide_invalid');
+  code(() => docs.buildDocument('pptx', { title: 'Banyak', slides: Array.from({ length: docs.LIMITS.maxSlides + 1 }, (_, i) => ({ title: `Slide ${i + 1}`, bullets: ['x'] })) }), 'slides_too_many');
+  code(() => docs.buildDocument('pptx', { title: 'Bullet', slides: [{ title: 'S', bullets: Array.from({ length: docs.LIMITS.maxBulletsPerSlide + 1 }, (_, i) => `poin ${i}`) }] }), 'bullets_too_many');
+  code(() => docs.buildDocument('pptx', { title: 'Panjang', slides: Array.from({ length: 10 }, (_, i) => ({ title: `S${i + 1}`, bullets: Array.from({ length: 8 }, () => 'x'.repeat(250)) })) }), 'content_too_long');
+  assert.equal(docs.sanitizeFilename('../../etc/passwd.pptx', 'pptx', 'Judul'), 'passwd.pptx');
+  assert.equal(docs.sanitizeFilename('Deck 2027', 'pptx', 'Judul'), 'Deck-2027.pptx');
+  assert.equal(docs.sanitizeFilename(null, 'pptx', '', new Date('2026-12-27T00:00:00Z')), 'cocoa-document-20261227.pptx');
+});
+
 test('docs: xlsx writes inline strings and numbers — text starting with = is never a formula', () => {
   const built = docs.createXlsx({
     title: 'Belanja Mingguan',
@@ -932,6 +1007,29 @@ test('tools: make_document builds a real file, stores it for that session only, 
   assert.ok(pdfBytes.subarray(0, 5).toString('latin1') === '%PDF-');
   assert.match(pdf.summary, /page/);
 
+  // PowerPoint deck, requested under the alias "powerpoint".
+  const deck = await tools.runTool(ctx, 'make_document', {
+    kind: 'powerpoint',
+    title: 'Pitch Deck Kopi Nusantara',
+    filename: 'pitch-deck-kopi',
+    slides: [
+      { title: 'Kopi Nusantara', subtitle: 'Pitch deck 2027', bullets: [] },
+      { title: 'Masalah', bullets: ['Biji tidak segar', 'Petani dibayar murah'] },
+      { title: 'Solusi', bullets: ['Langganan mingguan', 'Sumber langsung dari petani'] },
+    ],
+  });
+  assert.equal(deck.ok, true, JSON.stringify(deck));
+  assert.equal(deck.document.kind, 'pptx');
+  assert.equal(deck.document.name, 'pitch-deck-kopi.pptx');
+  assert.equal(deck.document.mime, docs.DOC_FORMATS.pptx.mime);
+  assert.match(deck.summary, /PowerPoint/);
+  assert.match(deck.summary, /3 slides, 4 bullets/);
+  const deckBytes = store.getDocument(sid, deck.document.id).bytes;
+  assert.equal(deckBytes.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
+  const deckFiles = unzip(deckBytes);
+  assert.match(deckFiles['ppt/slides/slide2.xml'].toString('utf8'), /Biji tidak segar/);
+  assert.equal((deckFiles['ppt/presentation.xml'].toString('utf8').match(/<p:sldId /g) || []).length, 3);
+
   // Failures are reported as tool errors, not exceptions, and store nothing.
   const before = store.listDocuments(sid).length;
   const empty = await tools.runTool(ctx, 'make_document', { kind: 'docx', title: 'Kosong', content: '' });
@@ -943,6 +1041,13 @@ test('tools: make_document builds a real file, stores it for that session only, 
   const noRows = await tools.runTool(ctx, 'make_document', { kind: 'xlsx', title: 'Kosong' });
   assert.equal(noRows.ok, false);
   assert.equal(noRows.code, 'rows_required');
+  const noSlides = await tools.runTool(ctx, 'make_document', { kind: 'pptx', title: 'Kosong' });
+  assert.equal(noSlides.ok, false);
+  assert.equal(noSlides.code, 'slides_required');
+  assert.match(noSlides.error, /slides/);
+  const tooManyBullets = await tools.runTool(ctx, 'make_document', { kind: 'pptx', title: 'Ramai', slides: [{ title: 'S', bullets: Array.from({ length: 11 }, (_, i) => `poin ${i}`) }] });
+  assert.equal(tooManyBullets.ok, false);
+  assert.equal(tooManyBullets.code, 'bullets_too_many');
   // No documents were created by the failed attempts.
   assert.equal(store.listDocuments(sid).length, before);
 });
@@ -1042,6 +1147,8 @@ test('extract: classifyUpload sniffs extensions, magic bytes and names; rejects 
   const ok = (name, buf) => ex.classifyUpload(name, buf);
   assert.equal(ok('catatan.docx', Buffer.from('PK\x03\x04xxxx')).kind, 'docx');
   assert.equal(ok('anggaran.XLSX', Buffer.from('PK\x03\x04xxxx')).kind, 'xlsx');
+  assert.equal(ok('presentasi.pptx', Buffer.from('PK\x03\x04xxxx')).kind, 'pptx');
+  assert.equal(ok('presentasi.pptx', Buffer.from('PK\x03\x04xxxx')).mime, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
   assert.equal(ok('laporan.pdf', Buffer.from('%PDF-1.4 x')).kind, 'pdf');
   assert.equal(ok('laporan.pdf', Buffer.from('%PDF-1.4 x')).mime, 'application/pdf');
   assert.equal(ok('resep.txt', Buffer.from('cokelat hangat')).kind, 'txt');
@@ -1058,6 +1165,8 @@ test('extract: classifyUpload sniffs extensions, magic bytes and names; rejects 
 
   const bad = (name, buf, code) => assert.throws(() => ex.classifyUpload(name, buf), (e) => e.code === code, `${name} should be ${code}`);
   bad('lama.doc', Buffer.from('PK\x03\x04'), 'upload_bad_type'); // legacy Office is refused with a clear message
+  bad('lama.ppt', Buffer.from('PK\x03\x04'), 'upload_bad_type');
+  bad('palsu.pptx', Buffer.from('%PDF-1.4'), 'upload_bad_type');
   bad('virus.exe', Buffer.from('MZ....'), 'upload_bad_type');
   bad('palsu.pdf', Buffer.from('bukan pdf sama sekali'), 'upload_bad_type'); // extension lies about content
   bad('palsu.docx', Buffer.from('%PDF-1.4'), 'upload_bad_type');
@@ -1105,6 +1214,28 @@ test('extract: docx turns runs, headings, bullets, line breaks and tables into r
   assert.throws(() => ex.extractDocument('docx', docs.zip([{ name: 'hello.txt', data: 'hi' }])), (e) => e.code === 'upload_bad_type', 'a zip that is not a Word file');
   assert.throws(() => ex.extractDocument('docx', Buffer.from('PK\x03\x04 rusak')), (e) => e.code === 'upload_invalid', 'truncated zip');
   assert.throws(() => ex.extractDocument('docx', docs.zip([{ name: 'word/document.xml', data: '<w:document><w:body><w:p/></w:body></w:document>' }])), (e) => e.code === 'upload_no_text', 'no text');
+});
+
+test('extract: pptx reads every slide in order — titles, bullets, plain text — and skips decorative footers', async () => {
+  const ex = await import('../lib/extract.mjs');
+  const made = docs.createPptx({
+    title: 'Deck Uji',
+    slides: [
+      { title: 'Pembuka', subtitle: 'Subjudul hangat', bullets: [] },
+      { title: 'Isi', bullets: ['Poin pertama', 'Poin kedua & <aman>'] },
+      { title: 'Penutup', bullets: ['Terima kasih'] },
+    ],
+  });
+  const out = ex.extractDocument('pptx', made.bytes);
+  assert.equal(out.truncated, false);
+  assert.match(out.text, /## Pembuka\nSubjudul hangat/);
+  assert.match(out.text, /## Isi\n- Poin pertama\n- Poin kedua & <aman>/);
+  assert.match(out.text, /## Penutup\n- Terima kasih/);
+  assert.ok(out.text.indexOf('Pembuka') < out.text.indexOf('Isi') && out.text.indexOf('Isi') < out.text.indexOf('Penutup'), 'slides stay in order');
+  assert.ok(!/Cocoa · Deck Uji/.test(out.text), 'footer boxes are not part of the text');
+  // A zip that is not a PowerPoint file is refused, not treated as empty.
+  const notPptx = docs.createDocx({ title: 'Word', content: 'Halo' });
+  assert.throws(() => ex.extractDocument('pptx', notPptx.bytes), (e) => e.code === 'upload_bad_type');
 });
 
 test('extract: xlsx reads shared strings, inline strings, numbers, booleans and formulas — never evaluates formulas', async () => {

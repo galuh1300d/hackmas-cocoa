@@ -460,7 +460,7 @@ async function main() {
   check('D’s reset does not touch guest F', (fStill.json?.memory || []).some((m) => m.id === fMem.json?.item?.id) && (fStill.json?.reminders || []).some((r) => r.id === fRem.json?.item?.id));
   await F.api('/api/reset', { method: 'POST', body: {} });
 
-  console.log('14. documents: Word, Excel and PDF files are built on the Sprite and only their owner can download them');
+  console.log('14. documents: Word, Excel, PDF and PowerPoint files are built on the Sprite and only their owner can download them');
   const G = makeClient();
   const H = makeClient();
   const g0 = await G.api('/api/state');
@@ -497,6 +497,14 @@ async function main() {
       marker: '%PDF-1.4',
       label: 'PDF',
     },
+    {
+      prompt: 'Please create a PowerPoint presentation (pptx) with a short pitch deck for a coffee shop. Use make_document.',
+      kind: 'pptx',
+      ext: '.pptx',
+      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      marker: 'ppt/presentation.xml',
+      label: 'PowerPoint',
+    },
   ];
   const made = [];
   for (const spec of DOC_TURNS) {
@@ -518,7 +526,7 @@ async function main() {
     const dl = await rawGet(G, `/api/documents/${doc.id}`);
     check(`${spec.label}: owner download → 200 with the right content type`, dl.status === 200 && (dl.headers.get('content-type') || '') === spec.mime, `status=${dl.status} type=${dl.headers.get('content-type')}`);
     const cd = dl.headers.get('content-disposition') || '';
-    check(`${spec.label}: served as an attachment with a safe filename`, /^attachment; filename="[A-Za-z0-9._-]+\.(docx|xlsx|pdf)"$/.test(cd) && cd.includes(doc.name), cd);
+    check(`${spec.label}: served as an attachment with a safe filename`, /^attachment; filename="[A-Za-z0-9._-]+\.(docx|xlsx|pptx|pdf)"$/.test(cd) && cd.includes(doc.name), cd);
     check(`${spec.label}: downloaded bytes match the card size and contain the real file structure`, dl.buf.length === doc.size && dl.buf.includes(Buffer.from(spec.marker)), `bytes=${dl.buf.length} size=${doc.size}`);
     check(`${spec.label}: no-store and nosniff headers are set`, /no-store/.test(dl.headers.get('cache-control') || '') && dl.headers.get('x-content-type-options') === 'nosniff');
     const head = await rawGet(G, `/api/documents/${doc.id}`, 'HEAD');
@@ -571,7 +579,7 @@ async function main() {
     }
   }
 
-  console.log('15. uploads: a guest attaches their own Word, Excel, PDF or text file, Cocoa reads it and can build a new file from it');
+  console.log('15. uploads: a guest attaches their own Word, Excel, PowerPoint, PDF or text file, Cocoa reads it and can build a new file from it');
   const U = makeClient();
   const V = makeClient();
   await U.api('/api/state');
@@ -616,7 +624,7 @@ async function main() {
   check('a file over 4 MB → 413 upload_too_large', big.status === 413 && big.json?.code === 'upload_too_large', `got ${big.status} ${big.json?.code}`);
   check('refused uploads leave the documents list empty', ((await U.api('/api/state')).json?.documents || []).length === 0);
 
-  // Real files the user might bring: Word, Excel, PDF and plain text.
+  // Real files the user might bring: Word, Excel, PowerPoint, PDF and plain text.
   const UPLOADS = [
     {
       name: 'Notulen Rapat.docx',
@@ -631,6 +639,20 @@ async function main() {
       mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buf: buildDocument('xlsx', { title: 'Anggaran Mingguan', sheet_name: 'Anggaran', columns: ['Pos', 'Jumlah'], rows: [['Kopi', 30000], ['Susu', 20000], ['Total', 50000]] }).bytes,
       label: 'Excel',
+    },
+    {
+      name: 'Presentasi Kopi Nusantara.pptx',
+      kind: 'pptx',
+      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      buf: buildDocument('pptx', {
+        title: 'Presentasi Kopi Nusantara',
+        slides: [
+          { title: 'Kopi Nusantara', subtitle: 'Rencana 2027', bullets: [] },
+          { title: 'Masalah', bullets: ['Biji tidak segar', 'Petani menjual murah'] },
+          { title: 'Solusi', bullets: ['Langganan mingguan', 'Sumber langsung dari petani'] },
+        ],
+      }).bytes,
+      label: 'PowerPoint',
     },
     {
       name: 'Resep Cokelat Hangat.pdf',

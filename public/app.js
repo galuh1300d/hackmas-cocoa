@@ -80,12 +80,14 @@ const T = {
     chipDocWord: '📝 Word document',
     chipDocExcel: '📊 Excel spreadsheet',
     chipDocPdf: '📄 PDF document',
+    chipDocPptx: '📽️ PowerPoint presentation',
     chipDocFail: '📄 document not made',
     docsTitle: 'Documents in this conversation',
-    docsNote: 'Real Word, Excel and PDF files Cocoa made, plus documents you attached — kept on her Sprite until you start over.',
+    docsNote: 'Real Word, Excel, PDF and PowerPoint files Cocoa made, plus documents you attached — kept on her Sprite until you start over.',
     docKindWord: 'Word document',
     docKindExcel: 'Excel spreadsheet',
     docKindPdf: 'PDF document',
+    docKindPptx: 'PowerPoint presentation',
     docKindText: 'Text file',
     docKindMd: 'Markdown',
     docKindCsv: 'CSV file',
@@ -94,7 +96,7 @@ const T = {
     docUploaded: 'attached by you',
     docView: 'Open',
     attachTitle: 'Attach a document',
-    attachAria: 'Attach a document (Word, Excel, PDF, text, CSV or JSON)',
+    attachAria: 'Attach a document (Word, Excel, PowerPoint, PDF, text, CSV or JSON)',
     attachUploading: 'Uploading…',
     attachRemove: (name) => `Remove ${name}`,
     attachMax: 'Up to 3 documents can go with one message.',
@@ -203,12 +205,14 @@ const T = {
     chipDocWord: '📝 dokumen Word',
     chipDocExcel: '📊 spreadsheet Excel',
     chipDocPdf: '📄 dokumen PDF',
+    chipDocPptx: '📽️ presentasi PowerPoint',
     chipDocFail: '📄 dokumen gagal dibuat',
     docsTitle: 'Dokumen di percakapan ini',
-    docsNote: 'File Word, Excel, dan PDF asli buatan Cocoa, plus dokumen yang kamu lampirkan — tersimpan di Sprite-nya sampai kamu mulai ulang.',
+    docsNote: 'File Word, Excel, PDF, dan PowerPoint asli buatan Cocoa, plus dokumen yang kamu lampirkan — tersimpan di Sprite-nya sampai kamu mulai ulang.',
     docKindWord: 'Dokumen Word',
     docKindExcel: 'Spreadsheet Excel',
     docKindPdf: 'Dokumen PDF',
+    docKindPptx: 'Presentasi PowerPoint',
     docKindText: 'File teks',
     docKindMd: 'Markdown',
     docKindCsv: 'File CSV',
@@ -217,7 +221,7 @@ const T = {
     docUploaded: 'dilampirkan olehmu',
     docView: 'Buka',
     attachTitle: 'Lampirkan dokumen',
-    attachAria: 'Lampirkan dokumen (Word, Excel, PDF, teks, CSV, atau JSON)',
+    attachAria: 'Lampirkan dokumen (Word, Excel, PowerPoint, PDF, teks, CSV, atau JSON)',
     attachUploading: 'Mengunggah…',
     attachRemove: (name) => `Hapus ${name}`,
     attachMax: 'Maksimal 3 dokumen dalam satu pesan.',
@@ -787,6 +791,7 @@ function renderDelivered() {
 
 function docIcon(kind) {
   if (kind === 'docx') return '📝';
+  if (kind === 'pptx') return '📽️';
   if (kind === 'xlsx' || kind === 'csv') return '📊';
   if (kind === 'txt' || kind === 'md') return '📃';
   if (kind === 'json') return '🧾';
@@ -797,6 +802,7 @@ function docKindText(kind) {
   if (kind === 'docx') return t('docKindWord');
   if (kind === 'xlsx') return t('docKindExcel');
   if (kind === 'pdf') return t('docKindPdf');
+  if (kind === 'pptx') return t('docKindPptx');
   if (kind === 'md') return t('docKindMd');
   if (kind === 'csv') return t('docKindCsv');
   if (kind === 'json') return t('docKindJson');
@@ -1175,7 +1181,7 @@ function chipFor(ev) {
     fail = !r.ok;
   } else if (ev.name === 'make_document') {
     if (r.ok && r.document) {
-      label = r.document.kind === 'xlsx' ? t('chipDocExcel') : r.document.kind === 'docx' ? t('chipDocWord') : t('chipDocPdf');
+      label = r.document.kind === 'xlsx' ? t('chipDocExcel') : r.document.kind === 'docx' ? t('chipDocWord') : r.document.kind === 'pptx' ? t('chipDocPptx') : t('chipDocPdf');
     } else {
       label = t('chipDocFail');
       fail = true;
