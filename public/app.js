@@ -56,7 +56,8 @@ const T = {
     resetConfirm: 'Clear this browser’s session — memories, reminders and all patches on the sweater?',
     footerNote:
       'Demo sessions live in this browser only and expire after 24 hours of inactivity — one browser, one sweater. Nothing here is shared with other visitors.',
-    videoLink: 'Watch the 36s demo',
+    videoLink: 'Watch the demo video',
+    voiceTakeLink: 'Voice take (83.8 s)',
     about1h: '🧶 A Sprite with a wardrobe',
     about1p:
       "Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.",
@@ -202,7 +203,8 @@ const T = {
     resetConfirm: 'Hapus sesi browser ini — ingatan, pengingat, dan semua motif di sweater?',
     footerNote:
       'Sesi demo hanya hidup di browser ini dan berakhir setelah 24 jam tanpa aktivitas — satu browser, satu sweater. Tidak ada yang dibagikan ke pengunjung lain.',
-    videoLink: 'Tonton demo 36 detik',
+    videoLink: 'Tonton video demo',
+    voiceTakeLink: 'Versi suara (83,8 dtk)',
     about1h: '🧶 Sprite dengan lemari pakaian',
     about1p:
       'Cocoa berjalan di Sprite Fly.io miliknya sendiri: komputer Linux mungil yang tidur saat sepi dan bangun saat dipanggil. Ingatan, pengingat, dan motif sweater-nya tersimpan di SQLite pada disk Sprite, jadi tetap ada setelah restart dan tab ditutup.',
@@ -455,6 +457,7 @@ function applyTexts({ silent = false } = {}) {
   $('hint').textContent = t('hint');
   $('btn-reset').textContent = t('reset');
   $('video-link').textContent = t('videoLink');
+  if ($('voice-take-link')) $('voice-take-link').textContent = t('voiceTakeLink');
   $('footer-note').textContent = t('footerNote');
   $('about-1-h').textContent = t('about1h');
   $('about-1').textContent = t('about1p');
