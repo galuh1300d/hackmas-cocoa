@@ -487,7 +487,11 @@ async function refreshState(opts = {}) {
 
 function applyState(st, { initial = false, away = false } = {}) {
   const prev = S;
-  if (historyVersion && st.contextVersion !== historyVersion) newTranscript();
+  // A poll that lands while this tab's own chat turn is still in flight sees the
+  // context change the turn itself just made (e.g. remember): keep the
+  // transcript. The reply carries the new contextVersion, and a reset from
+  // another tab still comes back as historyAccepted=false and clears it then.
+  if (!busy && historyVersion && st.contextVersion !== historyVersion) newTranscript();
   S = st;
   if (st.now) skew = Date.parse(st.now) - Date.now();
   if (st.session && st.session.lang && st.session.lang !== lang) {
@@ -1104,6 +1108,39 @@ function bubble(cls, who, text) {
   return el;
 }
 
+// Cocoa writes light markdown (**bold**, *italic*, `code`). Show it as such:
+// build DOM nodes, never innerHTML, so a reply can never inject markup.
+function renderRichText(el, text) {
+  el.replaceChildren();
+  const re = /(\*\*\*([^*\n]+?)\*\*\*|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*|`([^`\n]+?)`)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+    if (m[2] !== undefined) {
+      const strong = document.createElement('strong');
+      const em = document.createElement('em');
+      em.textContent = m[2];
+      strong.appendChild(em);
+      el.appendChild(strong);
+    } else if (m[3] !== undefined) {
+      const strong = document.createElement('strong');
+      strong.textContent = m[3];
+      el.appendChild(strong);
+    } else if (m[4] !== undefined) {
+      const em = document.createElement('em');
+      em.textContent = m[4];
+      el.appendChild(em);
+    } else {
+      const code = document.createElement('code');
+      code.textContent = m[5];
+      el.appendChild(code);
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+}
+
 const pushUser = (text, uploads = []) => {
   const el = bubble('user', 'You', text);
   if (Array.isArray(uploads) && uploads.length) {
@@ -1119,6 +1156,8 @@ const pushReminder = (text, sub) => bubble('reminder', t('whoReminder'), sub ? `
 
 function pushCocoa(text, toolEvents, meta = {}) {
   const el = bubble('cocoa', t('whoCocoa'), text || '');
+  const body = el.querySelector('.msg-text');
+  if (body && text) renderRichText(body, text);
 
   if (Array.isArray(toolEvents) && toolEvents.length) {
     const chips = document.createElement('div');
