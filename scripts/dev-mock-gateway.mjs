@@ -417,6 +417,113 @@ function mockDeepgram(res, p, query, raw) {
   return send(res, 404, { error: 'mock deepgram: unknown endpoint' });
 }
 
+/* --------------------------- Groq voice stand-ins --------------------------- */
+// Script mode: Whisper + Orpheus stand-ins on the Groq (`llm`) connector so the
+// English voice loop (Groq listen → Coarena reply → Groq speak) is testable
+// offline. Proxy mode forwards to the real Groq audio endpoints.
+const GROQ_WAV = (() => {
+  const pcm = Buffer.alloc(4096, 0x11);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write('WAVE', 8);
+  h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); // PCM
+  h.writeUInt16LE(1, 22); // mono
+  h.writeUInt32LE(8000, 24);
+  h.writeUInt32LE(8000 * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+})();
+
+/** Minimal multipart/form-data reader for the Whisper upload (fields + file). */
+function parseFormFields(buf, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(String(contentType || ''));
+  const boundary = m && (m[1] || m[2] || '').trim();
+  if (!boundary) return { fields: {}, file: null, filename: '' };
+  const marker = Buffer.from(`--${boundary}`);
+  const fields = {};
+  let file = null;
+  let filename = '';
+  let pos = buf.indexOf(marker);
+  while (pos !== -1) {
+    const start = pos + marker.length;
+    if (buf.subarray(start, start + 2).toString() === '--') break;
+    const next = buf.indexOf(marker, start);
+    if (next === -1) break;
+    let part = buf.subarray(start, next);
+    if (part.subarray(0, 2).toString() === '\r\n') part = part.subarray(2);
+    if (part.subarray(-2).toString() === '\r\n') part = part.subarray(0, -2);
+    const sep = part.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const head = part.subarray(0, sep).toString('utf8');
+      const data = part.subarray(sep + 4);
+      const nameM = /name="([^"]+)"/.exec(head);
+      const fileM = /filename="([^"]*)"/.exec(head);
+      if (nameM) {
+        if (fileM) {
+          file = data;
+          filename = fileM[1];
+        } else {
+          fields[nameM[1]] = data.toString('utf8').trim();
+        }
+      }
+    }
+    pos = next;
+  }
+  return { fields, file, filename };
+}
+
+async function mockGroqAudio(req, res, sub, rawBuf) {
+  if (sub.startsWith('audio/transcriptions')) {
+    const { fields, file, filename } = parseFormFields(rawBuf, req.headers['content-type']);
+    const lang = fields.language === 'id' ? 'id' : 'en';
+    const audio = file || Buffer.alloc(0);
+    if (MODE === 'script') {
+      const transcript = scriptTranscript(lang, audio);
+      record({ connector: 'llm', path: 'transcribe', model: fields.model || '', language: lang, filename, bytes: audio.length, format: fields.response_format || '' });
+      const verbose = /verbose/i.test(fields.response_format || '');
+      return send(
+        res,
+        200,
+        verbose
+          ? { text: transcript, duration: Math.max(0.5, Math.round(audio.length / 4000) / 10), language: lang, segments: [] }
+          : { text: transcript, x_groq: { id: 'mock-groq-stt' } }
+      );
+    }
+    const upstream = await fetch(`${LLM_BASE}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${LLM_KEY}`, 'content-type': req.headers['content-type'] || '' },
+      body: rawBuf,
+    });
+    res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'application/json' });
+    return res.end(Buffer.from(await upstream.arrayBuffer()));
+  }
+  // audio/speech
+  let body = {};
+  try {
+    body = JSON.parse(rawBuf.toString('utf8') || '{}');
+  } catch {
+    /* ignore */
+  }
+  if (MODE === 'script') {
+    record({ connector: 'llm', path: 'speak', model: body.model || '', voice: body.voice || '', text: String(body.input || ''), format: body.response_format || '' });
+    res.writeHead(200, { 'content-type': 'audio/wav' });
+    return res.end(GROQ_WAV);
+  }
+  const upstream = await fetch(`${LLM_BASE}/audio/speech`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${LLM_KEY}`, 'content-type': 'application/json' },
+    body: rawBuf,
+  });
+  res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'audio/wav' });
+  return res.end(Buffer.from(await upstream.arrayBuffer()));
+}
+
 /** Tiny bag-of-words embedding: shared words mean high cosine similarity. */
 function scriptEmbed(text) {
   const v = new Array(PC_DIM).fill(0);
@@ -596,6 +703,8 @@ http
     const raw = rawBuf.toString('utf8');
 
     if (p.includes('/conn_mock_llm/')) {
+      const llmSub = p.split('/conn_mock_llm/')[1] || '';
+      if (llmSub.startsWith('audio/')) return mockGroqAudio(req, res, llmSub, rawBuf);
       if (process.env.MOCK_FAIL_LLM === '1') return send(res, 503, { error: { message: 'mock: model provider unavailable' } });
       if (MODE === 'script') {
         let body = {};

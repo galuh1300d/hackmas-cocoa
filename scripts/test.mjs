@@ -1591,6 +1591,85 @@ test('voice: cleanSpeakText strips markdown, links and code, and caps length at 
   assert.equal(voice.cleanSpeakText('   '), '');
 });
 
+test('voice: Groq audio filenames follow the recorded type (Whisper reads the extension)', () => {
+  assert.equal(voice.groqAudioFilename('audio/webm'), 'voice.webm');
+  assert.equal(voice.groqAudioFilename('audio/mp4'), 'voice.mp4');
+  assert.equal(voice.groqAudioFilename('audio/ogg'), 'voice.ogg');
+  assert.equal(voice.groqAudioFilename('audio/mpeg'), 'voice.mp3');
+  assert.equal(voice.groqAudioFilename('audio/wav'), 'voice.wav');
+  assert.equal(voice.groqAudioFilename('audio/x-unknown'), 'voice.webm');
+});
+
+test('voice: Groq voice setting falls back to the Orpheus default', () => {
+  assert.equal(voice.GROQ_TTS_MODEL, 'canopylabs/orpheus-v1-english');
+  assert.equal(voice.GROQ_STT_MODEL, 'whisper-large-v3-turbo');
+  assert.equal(voice.groqVoice(undefined), 'autumn');
+  assert.equal(voice.groqVoice('diana'), 'diana');
+  assert.equal(voice.groqVoice('  troy '), 'troy');
+  assert.equal(voice.groqVoice('nova'), 'autumn');
+  assert.equal(voice.groqVoice({ id: 'troy' }), 'autumn');
+});
+
+test('voice: parseGroqTranscribe reads text and duration from Whisper', () => {
+  const out = voice.parseGroqTranscribe({ text: '  Hello,   I am Cocoa. ', duration: 2.5 });
+  assert.equal(out.text, 'Hello, I am Cocoa.');
+  assert.equal(out.seconds, 2.5);
+  assert.equal(out.confidence, null);
+  const empty = voice.parseGroqTranscribe(null);
+  assert.equal(empty.text, '');
+  assert.equal(empty.seconds, 0);
+});
+
+test('voice: groqSpeakChunks strips markdown and packs sentences under the Orpheus limit', () => {
+  const chunks = voice.groqSpeakChunks(
+    '**Hello**! Read [the docs](https://example.com) now. This is a second sentence that is long enough to be its own chunk because it keeps adding words past the limit of two hundred characters for sure and ever, really and truly, forever.'
+  );
+  assert.ok(chunks.length >= 2, `chunks=${chunks.length}`);
+  for (const c of chunks) {
+    assert.ok(c.length <= voice.GROQ_TTS_MAX_CHARS, `chunk too long: ${c.length}`);
+    assert.ok(!/[*]|https?:\/\/|\]\(/.test(c), c);
+  }
+  assert.equal(chunks[0], 'Hello! Read the docs now.');
+  assert.deepEqual(voice.groqSpeakChunks('   '), []);
+});
+
+test('voice: concatWav joins Orpheus chunks and patches both RIFF sizes', () => {
+  const wav = (n, fill) => {
+    const pcm = Buffer.alloc(n, fill);
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0);
+    h.writeUInt32LE(36 + pcm.length, 4);
+    h.write('WAVE', 8);
+    h.write('fmt ', 12);
+    h.writeUInt32LE(16, 16);
+    h.writeUInt16LE(1, 20);
+    h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(16000, 24);
+    h.writeUInt32LE(32000, 28);
+    h.writeUInt16LE(2, 32);
+    h.writeUInt16LE(16, 34);
+    h.write('data', 36);
+    h.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([h, pcm]);
+  };
+  const a = wav(100, 0x11);
+  const b = wav(200, 0x22);
+  const out = voice.concatWav([a, b]);
+  assert.ok(out instanceof Uint8Array);
+  assert.equal(out.byteLength, 44 + 300);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  assert.equal(Buffer.from(out.subarray(0, 4)).toString(), 'RIFF');
+  assert.equal(view.getUint32(4, true), out.byteLength - 8);
+  assert.equal(view.getUint32(40, true), 300);
+  assert.equal(out[44], 0x11);
+  assert.equal(out[144], 0x22);
+  assert.equal(out[343], 0x22);
+  assert.equal(voice.concatWav([a]).byteLength, 144, 'a single chunk is returned as-is');
+  assert.equal(voice.concatWav([Buffer.from('not a wav')]), null);
+  assert.equal(voice.concatWav([a, Buffer.from('nope')]), null);
+  assert.equal(voice.concatWav([]), null);
+});
+
 /* ------------------------------ semantic memory (Pinecone) ------------------------------ */
 
 const pinecone = await import('../lib/pinecone.mjs');
@@ -1709,6 +1788,37 @@ test('voice: binary gatewayFetch returns audio bytes and content type without JS
     const listen = await gatewayFetch(cfg, 'deepgram', '/v1/listen', { headers: { 'content-type': 'audio/webm' }, body: new Uint8Array([1, 2, 3]) });
     assert.ok(listen !== undefined, 'listening request resolves');
     assert.equal(sentBodies.at(-1), 3, 'the audio bytes reached the gateway as-is');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('voice: gatewayFetch sends a FormData upload as multipart (Whisper file + fields)', async () => {
+  const { gatewayFetch } = await import('../lib/gateway.mjs');
+  let got = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      got = { type: req.headers['content-type'], body: Buffer.concat(chunks).toString('utf8') };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ text: 'Hello there.' }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const cfg = { connectors: { llm: { id: 'g1', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/v1/gateway/custom_api/g1` } } };
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' }), 'voice.webm');
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', 'en');
+    const out = await gatewayFetch(cfg, 'llm', 'audio/transcriptions', { method: 'POST', body: form });
+    assert.equal(out.text, 'Hello there.');
+    assert.match(got.type, /^multipart\/form-data; boundary=/);
+    assert.match(got.body, /name="model"\r\n\r\nwhisper-large-v3-turbo/);
+    assert.match(got.body, /filename="voice.webm"/);
+    assert.match(got.body, /name="language"\r\n\r\nen/);
   } finally {
     await new Promise((r) => server.close(r));
   }

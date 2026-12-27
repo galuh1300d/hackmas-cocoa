@@ -6,7 +6,8 @@
 # never written to the Sprite.
 #
 #   - cocoa-coarena : custom API connector → Coarena (primary LLM + documents)
-#   - cocoa-llm     : custom API connector → Groq OpenAI-compatible endpoint (fallback)
+#   - cocoa-llm     : custom API connector → Groq OpenAI-compatible endpoint (fallback + English voice:
+#                     Whisper listen, Orpheus speak)
 #   - cocoa-exa     : API-key connector → Exa search
 #   - deepgram      : OAuth connector → Deepgram voice (Nova-3 listen, Aura-2 speak)
 #   - pinecone      : API-key connector → Pinecone semantic memory (embeddings + index)
@@ -52,17 +53,19 @@ sys.exit(0 if any(c.get("provider") == "exa" and (c.get("access_policy") or {}).
 PY
 }
 
-# create_custom <name> <base_url> <key_env_var> <test_url> <description>
+# create_custom <name> <base_url> <key_env_var> <test_url> <description> [extra_endpoint,extra_endpoint]
 create_custom() {
-  local name="$1" base="$2" keyvar="$3" test_url="$4" desc="$5"
+  local name="$1" base="$2" keyvar="$3" test_url="$4" desc="$5" extra="${6:-}"
   local key="${!keyvar:-}"
   if [ -z "$key" ]; then
     echo "!! $keyvar is required to create connector '$name'" >&2
     exit 1
   fi
-  KEY="$key" python3 - "$SPRITE" "$name" "$base" "$test_url" "$desc" > "$STATE/$name-request.json" <<'PY'
+  KEY="$key" EXTRA="$extra" python3 - "$SPRITE" "$name" "$base" "$test_url" "$desc" > "$STATE/$name-request.json" <<'PY'
 import json, os, sys
 sprite, name, base, test_url, desc = sys.argv[1:6]
+endpoints = ["/chat/completions", "/models"]
+endpoints += [p for p in os.environ.get("EXTRA", "").split(",") if p]
 print(json.dumps({
     "name": name,
     "base_api_url": base,
@@ -74,7 +77,7 @@ print(json.dumps({
     "access_policy": {
         "allow_all": False,
         "name_prefix": sprite,
-        "allowed_endpoints": ["/chat/completions", "/models"],
+        "allowed_endpoints": endpoints,
     },
 }))
 PY
@@ -98,7 +101,7 @@ if have_custom cocoa-llm; then
 else
   echo "→ creating custom API connector 'cocoa-llm' (Groq fallback)…"
   create_custom cocoa-llm "${COCOA_LLM_BASE:-https://api.groq.com/openai/v1}" GROQ_API_KEY "${COCOA_LLM_TEST_URL:-https://api.groq.com/openai/v1/models}" \
-    "Cocoa LLM fallback: Groq gpt-oss-120b via the OpenAI-compatible endpoint"
+    "Cocoa LLM fallback + English voice (Whisper listen, Orpheus speak): Groq via the OpenAI-compatible endpoint" "/audio/transcriptions,/audio/speech"
 fi
 
 if have_exa; then
@@ -164,6 +167,21 @@ if missing:
             print("   connect " + name + " once in the Sprites console (scope it to the cocoa sprite), then re-run this script", file=sys.stderr)
     sys.exit(1)
 PY
+
+echo "→ widening the Groq connector policy for audio (Whisper listen + Orpheus speak)…"
+LLM_ID="$(python3 - "$STATE/connectors.json" <<'PY'
+import json, sys
+print((json.load(open(sys.argv[1])).get("llm") or {}).get("id", ""))
+PY
+)"
+if [ -n "$LLM_ID" ]; then
+  cat > "$STATE/cocoa-llm-policy.json" <<'JSON'
+{"access_policy": {"allow_all": false, "name_prefix": "cocoa", "allowed_endpoints": ["/chat/completions", "/models", "/audio/transcriptions", "/audio/speech"]}}
+JSON
+  fly sprites api "/v1/oauth/connections/$LLM_ID" -X PUT -H 'Content-Type: application/json' \
+    --data-binary @"$STATE/cocoa-llm-policy.json" > "$STATE/cocoa-llm-policy-response.json"
+  rm -f "$STATE/cocoa-llm-policy.json"
+fi
 
 echo "→ testing the custom API connector credentials (GET /models, free)…"
 for key in coarena llm; do

@@ -47,7 +47,7 @@ cfg = {
         "llm": {"id": llm["id"], "provider": llm.get("provider") or "custom_api", "label": "Groq gpt-oss-120b"},
         "exa": {"id": exa["id"], "provider": exa.get("provider") or "exa", "label": "Exa search"},
     },
-    "voice": {"speakModel": os.environ.get("COCOA_SPEAK_MODEL", "aura-2-thalia-en")},
+    "voice": {"speakModel": os.environ.get("COCOA_SPEAK_MODEL", "aura-2-thalia-en"), "groqVoice": os.environ.get("COCOA_GROQ_VOICE", "autumn")},
     "pinecone": {"index": os.environ.get("COCOA_PINECONE_INDEX", "cocoa-memory"), "model": "multilingual-e5-large", "topK": 4},
     # Box archive: one folder in the owner's Box account. The folder is found by
     # name (or created on first save); pin its id with COCOA_BOX_FOLDER_ID if wanted.

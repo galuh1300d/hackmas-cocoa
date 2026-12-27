@@ -788,7 +788,7 @@ async function main() {
   check('after reset an old upload link is gone → 404', !upAfter || upAfter.status === 404, `got ${upAfter?.status}`);
   check('reset does not touch the other guest', ((await V.api('/api/state')).json?.documents || []).length === 0);
 
-  console.log('16. voice (Deepgram) and semantic memory (Pinecone) through the connectors');
+  console.log('16. voice (Groq Whisper listen + Orpheus speak; Deepgram for Indonesian) and semantic memory (Pinecone) through the connectors');
   const W = makeClient();
   const rawPost = async (client, url, body, headers = {}) => {
     const res = await fetch(`${BASE}${url}`, { method: 'POST', headers: { cookie: client.cookie, ...headers }, body, redirect: 'manual' });
@@ -812,10 +812,10 @@ async function main() {
   check('speak with only whitespace → 400 speak_empty', sEmpty.status === 400 && sEmpty.json?.code === 'speak_empty', `status=${sEmpty.status} ${sEmpty.json?.code}`);
   const sBadJson = await rawPost(W, '/api/voice/speak', Buffer.from('{not json'), { 'content-type': 'application/json' });
   check('speak with malformed JSON → 400', sBadJson.status === 400, `status=${sBadJson.status}`);
-  // One real speak call (Deepgram on the live Sprite, the mock locally): audio bytes back.
+  // One real speak call (Groq Orpheus on the live Sprite, the mock locally): audio bytes back.
   const mockStart16 = MOCK_ADMIN ? ((await mockGet(0)).at(-1) || { seq: 0 }).seq : 0;
-  const sOk = await rawPost(W, '/api/voice/speak', Buffer.from(JSON.stringify({ text: '**Halo**! Aku Cocoa. [Sumber](https://example.com/x) https://example.com/y' })), { 'content-type': 'application/json' });
-  check('speak → 200 audio/mpeg bytes', sOk.status === 200 && /^audio\//.test(sOk.headers.get('content-type') || '') && sOk.buf.length > 500, `status=${sOk.status} type=${sOk.headers.get('content-type')} bytes=${sOk.buf.length}`);
+  const sOk = await rawPost(W, '/api/voice/speak', Buffer.from(JSON.stringify({ text: '**Hello**! I am Cocoa. [Source](https://example.com/x) https://example.com/y' })), { 'content-type': 'application/json' });
+  check('speak → 200 audio/wav bytes (Groq Orpheus for English)', sOk.status === 200 && /^audio\/wav/.test(sOk.headers.get('content-type') || '') && sOk.buf.length > 500 && sOk.buf.subarray(0, 4).toString() === 'RIFF', `status=${sOk.status} type=${sOk.headers.get('content-type')} bytes=${sOk.buf.length}`);
   check('speak response is private and not sniffed', sOk.headers.get('cache-control') === 'no-store' && sOk.headers.get('x-content-type-options') === 'nosniff', `cache=${sOk.headers.get('cache-control')} nosniff=${sOk.headers.get('x-content-type-options')}`);
   check('app.js ships the microphone and read-aloud controls', (await (await fetch(`${BASE}/app.js`)).text()).includes('/api/voice/transcribe'));
   check('index.html has the mic button', (await (await fetch(`${BASE}/`)).text()).includes('id="mic"'));
@@ -826,9 +826,14 @@ async function main() {
     const wsid = W.cookie.replace(/^cocoa_sid=/, '');
     const heardEn = await rawPost(W, '/api/voice/transcribe', Buffer.from('fake-webm-audio-0123456789'), { 'content-type': 'audio/webm;codecs=opus' });
     check('transcribe (English) → 200 transcript', heardEn.status === 200 && /cinnamon/i.test(heardEn.json?.text || ''), `status=${heardEn.status} ${heardEn.json?.text || heardEn.buf.toString().slice(0, 120)}`);
-    check('transcribe returns duration, confidence and the session language', typeof heardEn.json?.seconds === 'number' && typeof heardEn.json?.confidence === 'number' && heardEn.json?.lang === 'en', JSON.stringify(heardEn.json));
+    check('transcribe returns duration, confidence and the session language', typeof heardEn.json?.seconds === 'number' && (heardEn.json?.confidence === null || typeof heardEn.json?.confidence === 'number') && heardEn.json?.lang === 'en', JSON.stringify(heardEn.json));
     const heardSilence = await rawPost(W, '/api/voice/transcribe', Buffer.from('silence-please'), { 'content-type': 'audio/webm' });
     check('transcribe with no speech → 422 voice_no_speech', heardSilence.status === 422 && heardSilence.json?.code === 'voice_no_speech', `status=${heardSilence.status} ${heardSilence.json?.code}`);
+    // A long English reply is split into Orpheus-sized requests and joined into one WAV.
+    const longSpeak = 'This is the first sentence of a rather long reply that keeps going so that Orpheus has to split it across several requests. And here is a second sentence that adds even more words to push the total well past the two hundred character mark for sure.';
+    const sLong = await rawPost(W, '/api/voice/speak', Buffer.from(JSON.stringify({ text: longSpeak })), { 'content-type': 'application/json' });
+    const longChunks = (await mockGet(mockStart16)).filter((r) => r.connector === 'llm' && r.path === 'speak');
+    check('a long reply is split into ≤200-char Orpheus chunks and joined into one WAV', sLong.status === 200 && /^audio\/wav/.test(sLong.headers.get('content-type') || '') && longChunks.length >= 2 && longChunks.every((r) => r.text.length <= 200) && sLong.buf.length > 4140 && sLong.buf.subarray(0, 4).toString() === 'RIFF', `status=${sLong.status} chunks=${longChunks.length} bytes=${sLong.buf.length}`);
     // The transcript becomes a chat message: Cocoa remembers it in SQLite AND Pinecone.
     const said = await W.api('/api/chat', { method: 'POST', body: { text: heardEn.json.text, history: [] } });
     const wEvents = said.json?.toolEvents || [];
@@ -848,8 +853,12 @@ async function main() {
     check('vectors were embedded and upserted through the Pinecone connector', pReqs.some((r) => r.path === 'embed' && r.inputType === 'passage') && pReqs.some((r) => r.path === 'upsert' && r.namespace === wsid), JSON.stringify(pReqs.map((r) => `${r.path}:${r.namespace || ''}`).slice(0, 8)));
     check('recall queried the session namespace with the query embedding', pReqs.some((r) => r.path === 'embed' && r.inputType === 'query') && pReqs.some((r) => r.path === 'query' && r.namespace === wsid && r.ids.length >= 1), JSON.stringify(pReqs.map((r) => `${r.path}:${r.namespace || ''}`).slice(0, 10)));
     const dReqs = (await mockGet(mockStart16)).filter((r) => r.connector === 'deepgram');
-    check('speak sent the markdown-cleaned text to Deepgram', dReqs.some((r) => r.path === 'speak' && r.text.includes('Halo! Aku Cocoa.') && !/[*]|https?:\/\/|\]\(/.test(r.text)), JSON.stringify(dReqs.find((r) => r.path === 'speak') || {}).slice(0, 200));
-    check('listen used Nova-3 with the session language', dReqs.some((r) => r.path === 'listen' && r.model === 'nova-3' && r.language === 'en'), JSON.stringify(dReqs.find((r) => r.path === 'listen') || {}));
+    const gReqs = (await mockGet(mockStart16)).filter((r) => r.connector === 'llm');
+    const gSpeak = gReqs.filter((r) => r.path === 'speak');
+    check('English speak sent the markdown-cleaned text to Groq Orpheus as WAV', gSpeak.some((r) => r.model === 'canopylabs/orpheus-v1-english' && r.voice === 'autumn' && r.format === 'wav' && r.text.includes('Hello! I am Cocoa.') && !/[*]|https?:\/\/|\]\(/.test(r.text)), JSON.stringify(gSpeak[0] || {}).slice(0, 220));
+    const gListen = gReqs.filter((r) => r.path === 'transcribe');
+    check('English listen sent the clip to Groq Whisper with language en', gListen.some((r) => r.model === 'whisper-large-v3-turbo' && r.language === 'en' && r.format === 'verbose_json' && /^voice\.webm$/.test(r.filename || '') && r.bytes === 26), JSON.stringify(gListen[0] || {}).slice(0, 220));
+    check('Deepgram was not called for the English clip or reply', !dReqs.some((r) => r.path === 'speak' || r.path === 'listen'), JSON.stringify(dReqs.map((r) => `${r.path}:${r.model}`)));
 
     // Another guest has their own Pinecone namespace: nothing leaks across.
     const X = makeClient();

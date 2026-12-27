@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, loadConfig } from './lib/config.mjs';
 import { gatewayList, gatewayFetch } from './lib/gateway.mjs';
-import { listenPath, speakPath, speakModelFor, parseListen, audioContentType, cleanSpeakText, SPEAK_MODEL as SPEAK_MODEL_FALLBACK } from './lib/voice.mjs';
+import { listenPath, speakPath, speakModelFor, parseListen, audioContentType, cleanSpeakText, SPEAK_MODEL as SPEAK_MODEL_FALLBACK, GROQ_STT_MODEL, GROQ_TTS_MODEL, GROQ_LISTEN_PATH, GROQ_SPEAK_PATH, groqVoice, groqAudioFilename, groqSpeakChunks, parseGroqTranscribe, concatWav } from './lib/voice.mjs';
 import { pineconeReady, upsertMemory, deleteMemories } from './lib/pinecone.mjs';
 import { runAgent } from './lib/agent.mjs';
 import { tick } from './lib/tick.mjs';
@@ -581,7 +581,9 @@ async function route(req, res) {
     }
 
     /* ------------------------------- voice ----------------------------- */
-    // Speech-to-text: raw audio bytes → Deepgram Nova-3 via the connector.
+    // Speech-to-text. English: Groq Whisper (whisper-large-v3-turbo) through the
+    // Groq connector — the same model Nova listens with in coarena-chat.
+    // Indonesian, and any Groq hiccup, fall back to Deepgram Nova-3.
     if (method === 'POST' && p === '/api/voice/transcribe') {
       const s = pickSession(req, res, cfg);
       const vlim = (cfg.limits && cfg.limits.voice) || {};
@@ -599,19 +601,39 @@ async function route(req, res) {
       if (raw.length > maxBytes) return json(res, 413, { error: msg('voiceTooLarge', s.lang), code: 'voice_too_large' });
       const quota = limiter.tryTool(s.id, 'voice');
       if (!quota.ok) return json(res, 429, { error: msg('voiceQuota', s.lang), code: 'voice_quota' });
-      let out;
-      try {
-        out = await gatewayFetch(cfg, 'deepgram', listenPath(s.lang), { method: 'POST', headers: { 'content-type': ctype }, body: raw, timeoutMs: 45000 });
-      } catch (err) {
-        console.error('[voice] listen failed:', err.message);
-        return json(res, err.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+      let heard = null;
+      let groqFailed = false;
+      if (s.lang !== 'id') {
+        try {
+          const form = new FormData();
+          form.append('file', new Blob([raw], { type: ctype }), groqAudioFilename(ctype));
+          form.append('model', GROQ_STT_MODEL);
+          form.append('language', 'en');
+          form.append('response_format', 'verbose_json');
+          form.append('temperature', '0');
+          const out = await gatewayFetch(cfg, 'llm', GROQ_LISTEN_PATH, { method: 'POST', body: form, timeoutMs: 45000 });
+          heard = parseGroqTranscribe(out);
+        } catch (err) {
+          groqFailed = true;
+          console.error('[voice] Groq listen failed, trying Deepgram:', err.message);
+        }
       }
-      const heard = parseListen(out);
+      if (!heard) {
+        try {
+          const out = await gatewayFetch(cfg, 'deepgram', listenPath(s.lang), { method: 'POST', headers: { 'content-type': ctype }, body: raw, timeoutMs: 45000 });
+          heard = parseListen(out);
+        } catch (err) {
+          console.error('[voice] listen failed:', err.message);
+          return json(res, (groqFailed || err.status !== 503) ? 502 : 503, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+        }
+      }
       if (!heard.text) return json(res, 422, { error: msg('voiceNoSpeech', s.lang), code: 'voice_no_speech' });
-      return json(res, 200, { ok: true, text: heard.text, seconds: Math.round(heard.seconds * 10) / 10, confidence: heard.confidence, lang: s.lang });
+      return json(res, 200, { ok: true, text: heard.text, seconds: Math.round((heard.seconds || 0) * 10) / 10, confidence: heard.confidence ?? null, lang: s.lang });
     }
 
-    // Text-to-speech: JSON text → Deepgram Aura-2 MP3 via the connector.
+    // Text-to-speech. English replies: Groq Orpheus (canopylabs/orpheus-v1-english)
+    // — sentence-sized chunks joined into one WAV. Indonesian and any Groq
+    // hiccup fall back to Deepgram (Flux Dewi for Indonesian, Aura-2 for English).
     if (method === 'POST' && p === '/api/voice/speak') {
       const s = pickSession(req, res, cfg);
       let body;
@@ -625,22 +647,46 @@ async function route(req, res) {
       if (!text) return json(res, 400, { error: msg('speakEmpty', s.lang), code: 'speak_empty' });
       const quota = limiter.tryTool(s.id, 'speak');
       if (!quota.ok) return json(res, 429, { error: msg('voiceQuota', s.lang), code: 'voice_quota' });
-      const model = speakModelFor(cfg.voice && cfg.voice.speakModel, s.lang);
-      let out;
-      try {
-        out = await gatewayFetch(cfg, 'deepgram', speakPath(model), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
-      } catch (err) {
-        // The language voice (e.g. Flux Indonesian) can be unavailable for an
-        // account: fall back to the always-on Aura-2 voice rather than silence.
-        if (model === SPEAK_MODEL_FALLBACK) {
-          console.error('[voice] speak failed:', err.message);
-          return json(res, err.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
-        }
+      let out = null;
+      if (s.lang !== 'id') {
+        const voice = groqVoice(cfg.voice && cfg.voice.groqVoice);
+        const chunks = groqSpeakChunks(text);
         try {
-          out = await gatewayFetch(cfg, 'deepgram', speakPath(SPEAK_MODEL_FALLBACK), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
-        } catch (err2) {
-          console.error('[voice] speak failed (language voice and fallback):', err.message, '|', err2.message);
-          return json(res, err2.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+          const parts = [];
+          for (const chunk of chunks) {
+            const part = await gatewayFetch(cfg, 'llm', GROQ_SPEAK_PATH, {
+              method: 'POST',
+              body: { model: GROQ_TTS_MODEL, voice, input: chunk, response_format: 'wav' },
+              binary: true,
+              timeoutMs: 30000,
+            });
+            parts.push(part.bytes);
+          }
+          const wav = concatWav(parts);
+          if (!wav || !wav.length) throw new Error('Groq returned no playable audio');
+          out = { bytes: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength), contentType: 'audio/wav' };
+        } catch (err) {
+          console.error('[voice] Groq speak failed, trying Deepgram:', err.message);
+          out = null;
+        }
+      }
+      if (!out) {
+        const model = speakModelFor(cfg.voice && cfg.voice.speakModel, s.lang);
+        try {
+          out = await gatewayFetch(cfg, 'deepgram', speakPath(model), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
+        } catch (err) {
+          // The language voice (e.g. Flux Indonesian) can be unavailable for an
+          // account: fall back to the always-on Aura-2 voice rather than silence.
+          if (model === SPEAK_MODEL_FALLBACK) {
+            console.error('[voice] speak failed:', err.message);
+            return json(res, err.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+          }
+          try {
+            out = await gatewayFetch(cfg, 'deepgram', speakPath(SPEAK_MODEL_FALLBACK), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
+          } catch (err2) {
+            console.error('[voice] speak failed (language voice and fallback):', err.message, '|', err2.message);
+            return json(res, err2.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+          }
         }
       }
       const type = out.contentType && out.contentType.startsWith('audio/') ? out.contentType : 'audio/mpeg';
