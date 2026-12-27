@@ -62,7 +62,7 @@ const T = {
       "Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.",
     about2h: '🔑 Keys stay in Fly',
     about2p:
-      'Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, upcoming reminders and the text of documents you attach are sent to the model provider, and search queries to Exa — nothing else.',
+      'Model, search, voice and memory API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, upcoming reminders and the text of documents you attach are sent to the model provider, search queries to Exa, saved facts to Pinecone for semantic recall, and voice recordings and spoken replies to Deepgram — nothing else.',
     chipRemember: '🧠 remembered',
     chipRememberDup: '🧠 already in memory',
     chipRememberFail: '🧠 not saved',
@@ -128,6 +128,20 @@ const T = {
     whoReminder: '⏰ Reminder',
     briefingLabel: 'Morning briefing',
     briefingMeta: (when) => `Written by Cocoa on her Sprite · ${when}`,
+    chipRecall: (n) => `🧠 semantic recall · ${n}`,
+    chipRecallFail: '🧠 recall failed',
+    micTitle: 'Tap to talk, tap again to send',
+    micAria: 'Record a voice message',
+    micStopTitle: 'Tap to stop and send',
+    micStop: 'Stop recording and send',
+    micRecording: (s) => `🔴 Recording… ${s}s — tap ⏹ to send`,
+    micUnsupported: 'Voice recording is not supported in this browser.',
+    micDenied: 'Cocoa could not open the microphone. Allow the mic in your browser and try again.',
+    transcribing: 'Cocoa is listening…',
+    transcribeEmpty: 'I did not catch any words in that recording. Try again a little closer to the mic.',
+    speakTitle: 'Read this reply aloud',
+    speakStopTitle: 'Stop speaking',
+    speakFail: 'Cocoa’s voice did not answer just now. Please try again in a moment.',
     welcomeBack: 'Welcome back! Your sweater is exactly as you left it — I restored every patch from the disk on my Sprite.',
     ariaMemory: 'Memory patch: cinnamon stick in the mug. Open the evidence.',
     ariaReminder: 'Reminder patch: bell. Open the evidence.',
@@ -187,7 +201,7 @@ const T = {
       'Cocoa berjalan di Sprite Fly.io miliknya sendiri: komputer Linux mungil yang tidur saat sepi dan bangun saat dipanggil. Ingatan, pengingat, dan motif sweater-nya tersimpan di SQLite pada disk Sprite, jadi tetap ada setelah restart dan tab ditutup.',
     about2h: '🔑 Kunci tetap di Fly',
     about2p:
-      'Kunci API model dan pencarian tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, pengingat mendatang, dan teks dokumen yang kamu lampirkan dikirim ke provider model, dan kueri pencarian ke Exa — tidak ada yang lain.',
+      'Kunci API model, pencarian, suara, dan ingatan tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, pengingat mendatang, dan teks dokumen yang kamu lampirkan dikirim ke provider model, kueri pencarian ke Exa, fakta yang disimpan ke Pinecone untuk ingatan semantik, serta rekaman suara dan balasan yang dibacakan ke Deepgram — tidak ada yang lain.',
     chipRemember: '🧠 diingat',
     chipRememberDup: '🧠 sudah ada di ingatan',
     chipRememberFail: '🧠 gagal disimpan',
@@ -253,6 +267,20 @@ const T = {
     whoReminder: '⏰ Pengingat',
     briefingLabel: 'Pesan pagi',
     briefingMeta: (when) => `Ditulis Cocoa di Sprite-nya · ${when}`,
+    chipRecall: (n) => `🧠 ingatan semantik · ${n}`,
+    chipRecallFail: '🧠 gagal mengingat',
+    micTitle: 'Tekan untuk bicara, tekan lagi untuk kirim',
+    micAria: 'Rekam pesan suara',
+    micStopTitle: 'Tekan untuk berhenti dan kirim',
+    micStop: 'Berhenti merekam dan kirim',
+    micRecording: (s) => `🔴 Merekam… ${s} dtk — tekan ⏹ untuk kirim`,
+    micUnsupported: 'Rekaman suara tidak didukung di browser ini.',
+    micDenied: 'Cocoa tidak bisa membuka mikrofon. Izinkan mikrofon di browser lalu coba lagi.',
+    transcribing: 'Cocoa sedang mendengarkan…',
+    transcribeEmpty: 'Aku tidak menangkap kata apa pun di rekaman itu. Coba lagi lebih dekat ke mikrofon.',
+    speakTitle: 'Bacakan balasan ini',
+    speakStopTitle: 'Berhenti berbicara',
+    speakFail: 'Suara Cocoa tidak menjawab barusan. Coba lagi sebentar.',
     welcomeBack: 'Selamat datang kembali! Sweater-mu persis seperti yang kamu tinggalkan — semua motifnya kupulihkan dari disk di Sprite-ku.',
     ariaMemory: 'Motif ingatan: kayu manis di mug. Buka buktinya.',
     ariaReminder: 'Motif pengingat: lonceng. Buka buktinya.',
@@ -277,6 +305,13 @@ let busy = false; // a chat turn is in flight
 let demoBusy = null; // 'knit' | 'recipe' | null
 let pendingUploads = []; // uploaded documents waiting to be sent with the next message
 let uploadingCount = 0; // files currently being uploaded
+let voiceRecorder = null; // MediaRecorder while a voice message is being recorded
+let voiceChunks = [];
+let voiceStream = null; // microphone MediaStream while recording
+let voiceStartedAt = 0;
+let voiceTimer = null;
+let voiceTranscribing = false;
+let speaker = null; // { token, btn, audio, url } — the reply currently being read aloud
 let opened = false; // opening scene shrinks after first interaction
 let historyVersion = null;
 let stateRequest = 0;
@@ -402,6 +437,7 @@ function applyTexts({ silent = false } = {}) {
   $('send').textContent = t('send');
   $('attach').setAttribute('aria-label', t('attachAria'));
   $('attach').title = t('attachTitle');
+  if ($('mic')) setMicState(voiceRecorder ? 'recording' : voiceTranscribing ? 'transcribing' : 'idle');
   $('hint').textContent = t('hint');
   $('btn-reset').textContent = t('reset');
   $('video-link').textContent = t('videoLink');
@@ -1110,6 +1146,19 @@ function pushCocoa(text, toolEvents, meta = {}) {
     actions.appendChild(retry);
     el.appendChild(actions);
   }
+
+  // Every reply can be read aloud through Deepgram (Cocoa's voice).
+  if (text) {
+    const speakRow = document.createElement('div');
+    speakRow.className = 'msg-actions';
+    const speak = document.createElement('button');
+    speak.type = 'button';
+    speak.className = 'btn small ghost speak';
+    setSpeakBtn(speak, 'idle');
+    speak.addEventListener('click', () => speakReply(el, text, speak));
+    speakRow.appendChild(speak);
+    el.appendChild(speakRow);
+  }
   return el;
 }
 
@@ -1174,6 +1223,9 @@ function chipFor(ev) {
   } else if (ev.name === 'forget') {
     label = r.ok ? t('chipForget') : t('chipForgetFail');
     fail = !r.ok;
+  } else if (ev.name === 'recall_memory') {
+    label = r.ok ? t('chipRecall', r.count || 0) : t('chipRecallFail');
+    fail = !r.ok;
   } else if (ev.name === 'list_reminders') {
     label = t('chipList', r.count || 0);
   } else if (ev.name === 'read_document') {
@@ -1221,6 +1273,271 @@ function setComposerBusy(on) {
   if (attach) attach.disabled = on || uploadingCount > 0;
   const fileInput = $('file-input');
   if (fileInput) fileInput.disabled = on || uploadingCount > 0;
+  setMicState(voiceRecorder ? 'recording' : voiceTranscribing ? 'transcribing' : 'idle');
+}
+
+/* --------------------------------- voice --------------------------------- */
+
+function voiceSupported() {
+  return Boolean(
+    typeof navigator !== 'undefined' &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof window !== 'undefined' &&
+      typeof window.MediaRecorder === 'function'
+  );
+}
+
+// Safari records audio/mp4, Chrome/Firefox audio/webm; pick whatever the
+// browser can actually produce. The server accepts both.
+function pickRecorderMime() {
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  for (const m of options) {
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+
+function setMicState(state) {
+  const btn = $('mic');
+  if (!btn) return;
+  const recording = state === 'recording';
+  const transcribing = state === 'transcribing';
+  btn.classList.toggle('recording', recording);
+  btn.classList.toggle('busy', transcribing);
+  btn.setAttribute('aria-pressed', String(recording));
+  btn.textContent = recording ? '⏹️' : '🎙️';
+  const label = recording ? t('micStop') : t('micAria');
+  btn.setAttribute('aria-label', label);
+  btn.title = recording ? t('micStopTitle') : t('micTitle');
+  btn.disabled = transcribing || busy || uploadingCount > 0;
+}
+
+function voiceSeconds() {
+  return Math.max(0, Math.floor((Date.now() - voiceStartedAt) / 1000));
+}
+
+async function startVoiceRecording() {
+  if (busy || voiceTranscribing || voiceRecorder) return;
+  if (!voiceSupported()) {
+    pushError(new Error(t('micUnsupported')));
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    pushError(new Error(t('micDenied')));
+    return;
+  }
+  voiceStream = stream;
+  voiceChunks = [];
+  voiceStartedAt = Date.now();
+  const mime = pickRecorderMime();
+  try {
+    voiceRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  } catch {
+    try {
+      voiceRecorder = new MediaRecorder(stream);
+    } catch {
+      for (const tr of stream.getTracks()) tr.stop();
+      voiceStream = null;
+      pushError(new Error(t('micUnsupported')));
+      return;
+    }
+  }
+  voiceRecorder.addEventListener('dataavailable', (e) => {
+    if (e.data && e.data.size) voiceChunks.push(e.data);
+  });
+  voiceRecorder.addEventListener('stop', finishVoiceRecording);
+  voiceRecorder.start();
+  setMicState('recording');
+  $('input').placeholder = t('micRecording', 0);
+  clearInterval(voiceTimer);
+  voiceTimer = setInterval(() => {
+    if (!voiceRecorder) return;
+    const s = voiceSeconds();
+    $('input').placeholder = t('micRecording', s);
+    if (s >= 30) stopVoiceRecording();
+  }, 250);
+}
+
+function stopVoiceRecording() {
+  if (!voiceRecorder) return;
+  if (voiceRecorder.state !== 'inactive') {
+    try {
+      voiceRecorder.stop();
+    } catch {
+      /* the stop event still fires */
+    }
+  }
+}
+
+function releaseVoiceStream() {
+  clearInterval(voiceTimer);
+  voiceTimer = null;
+  if (voiceStream) {
+    for (const tr of voiceStream.getTracks()) {
+      try {
+        tr.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    voiceStream = null;
+  }
+}
+
+async function finishVoiceRecording() {
+  releaseVoiceStream();
+  const rec = voiceRecorder;
+  const type = (rec && rec.mimeType) || 'audio/webm';
+  const blob = new Blob(voiceChunks, { type });
+  voiceRecorder = null;
+  voiceChunks = [];
+  $('input').placeholder = t('transcribing');
+  if (!blob.size) {
+    setMicState('idle');
+    return;
+  }
+  // Bytes in, words out: Deepgram Nova-3 hears the clip, then the transcript
+  // is sent as a normal chat message — and Cocoa answers out loud.
+  voiceTranscribing = true;
+  setMicState('transcribing');
+  const pending = pushPending(t('transcribing'));
+  try {
+    let res;
+    try {
+      res = await fetch('/api/voice/transcribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': blob.type || 'audio/webm' },
+        body: blob,
+      });
+    } catch {
+      throw new HttpError(0, { error: t('networkError'), code: 'network' });
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    pending.remove();
+    if (!res.ok) throw new HttpError(res.status, data || {});
+    const text = String((data && data.text) || '').trim();
+    if (!text) throw new HttpError(422, { error: t('transcribeEmpty'), code: 'voice_no_speech' });
+    voiceTranscribing = false;
+    $('input').placeholder = t('inputPlaceholder');
+    setMicState('idle');
+    await sendChat(text, { source: 'voice' });
+    return;
+  } catch (err) {
+    pending.remove();
+    $('input').placeholder = t('inputPlaceholder');
+    pushError(err);
+  } finally {
+    voiceTranscribing = false;
+    setMicState('idle');
+  }
+}
+
+function setSpeakBtn(btn, state) {
+  if (!btn) return;
+  btn.classList.toggle('speaking', state !== 'idle');
+  btn.textContent = state === 'playing' ? '⏹' : state === 'loading' ? '…' : '🔊';
+  btn.title = state === 'idle' ? t('speakTitle') : t('speakStopTitle');
+  btn.setAttribute('aria-label', btn.title);
+  btn.setAttribute('aria-pressed', String(state !== 'idle'));
+}
+
+function stopSpeaking() {
+  const cur = speaker;
+  speaker = null;
+  if (!cur) return;
+  if (cur.audio) {
+    try {
+      cur.audio.pause();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (cur.url) {
+    try {
+      URL.revokeObjectURL(cur.url);
+    } catch {
+      /* ignore */
+    }
+  }
+  setSpeakBtn(cur.btn, 'idle');
+}
+
+async function speakReply(el, text, explicitBtn) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  const btn = explicitBtn || (el && el.querySelector ? el.querySelector('.btn.speak') : null);
+  if (speaker && speaker.btn && speaker.btn === btn) {
+    stopSpeaking();
+    return;
+  }
+  stopSpeaking();
+  const token = {};
+  speaker = { token, btn, audio: null, url: '' };
+  setSpeakBtn(btn, 'loading');
+  try {
+    let res;
+    try {
+      res = await fetch('/api/voice/speak', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+    } catch {
+      throw new HttpError(0, { error: t('networkError'), code: 'network' });
+    }
+    if (!res.ok) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      throw new HttpError(res.status, data || { error: t('speakFail') });
+    }
+    if (!speaker || speaker.token !== token) return;
+    const blob = await res.blob();
+    if (!speaker || speaker.token !== token) return;
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    speaker.audio = audio;
+    speaker.url = url;
+    setSpeakBtn(btn, 'playing');
+    audio.addEventListener('ended', () => {
+      if (speaker && speaker.token === token) stopSpeaking();
+    });
+    audio.addEventListener('error', () => {
+      if (speaker && speaker.token === token) {
+        stopSpeaking();
+        pushError(new Error(t('speakFail')));
+      }
+    });
+    const started = audio.play();
+    if (started && typeof started.catch === 'function') {
+      started.catch(() => {
+        if (speaker && speaker.token === token) {
+          stopSpeaking();
+          pushError(new Error(t('speakFail')));
+        }
+      });
+    }
+  } catch (err) {
+    if (speaker && speaker.token === token) stopSpeaking();
+    pushError(new Error(err && err.message ? err.message : t('speakFail')));
+  }
 }
 
 /* ------------------------------- chat flow ------------------------------- */
@@ -1275,7 +1592,11 @@ async function sendChat(text, { source = 'typed' } = {}) {
     if (reply && !dropped) chatHistory.push({ role: 'assistant', content: reply });
     if (chatHistory.length > 24) chatHistory = chatHistory.slice(-24);
 
-    pushCocoa(reply, data.toolEvents || [], { demo: data.demo, userText: clean });
+    const replyEl = pushCocoa(reply, data.toolEvents || [], { demo: data.demo, userText: clean });
+    if (source === 'voice' && reply) {
+      // Spoken question → spoken answer. The reply's 🔊 button stops it early.
+      speakReply(replyEl, reply);
+    }
     try {
       await refreshState();
     } catch {
@@ -1382,6 +1703,8 @@ async function switchLang(next) {
 async function resetSession() {
   if (busy || care.active) return;
   if (!window.confirm(t('resetConfirm'))) return;
+  stopSpeaking();
+  if (voiceRecorder) stopVoiceRecording();
   try {
     await api('/api/reset', { method: 'POST', body: {} });
   } catch {
@@ -1422,6 +1745,13 @@ function bind() {
   $('attach').addEventListener('click', () => {
     if (!busy && uploadingCount === 0) $('file-input').click();
   });
+  const mic = $('mic');
+  if (mic) {
+    mic.addEventListener('click', () => {
+      if (voiceRecorder) stopVoiceRecording();
+      else startVoiceRecording();
+    });
+  }
   $('file-input').addEventListener('change', async (e) => {
     const files = e.target.files;
     await attachFiles(files);

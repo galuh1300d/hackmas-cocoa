@@ -22,7 +22,14 @@ const LLM_KEY = process.env.MOCK_LLM_KEY || '';
 const EXA_BASE = 'https://api.exa.ai';
 const EXA_KEY = process.env.MOCK_EXA_KEY || '';
 
-const CONNECTIONS = { connection: [{ id: 'conn_mock_llm', provider: 'custom_api' }, { id: 'conn_mock_exa', provider: 'exa' }] };
+const CONNECTIONS = {
+  connection: [
+    { id: 'conn_mock_llm', provider: 'custom_api' },
+    { id: 'conn_mock_exa', provider: 'exa' },
+    { id: 'conn_mock_dg', provider: 'deepgram' },
+    { id: 'conn_mock_pc', provider: 'pinecone' },
+  ],
+};
 
 async function proxy(res, url, headers, body) {
   const upstream = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
@@ -105,6 +112,18 @@ function scriptCompletion(body) {
             : `Done — I made ${r.document.name} (${r.document.title}). Click the Documents card to download it.`
         );
       }
+      if (Array.isArray(r.matches)) {
+        if (r.matches.length) {
+          const first = r.matches[0];
+          parts.push(
+            id
+              ? `Dari ingatan semantikku: ${first.text}`
+              : `From my semantic memory: ${first.text}`
+          );
+        } else {
+          parts.push(id ? 'Aku belum menemukan ingatan yang cocok tentang itu.' : "I couldn't find a matching memory for that yet.");
+        }
+      }
       if (r.ok === false && r.error) parts.push(String(r.error));
     }
     return { role: 'assistant', content: parts.join(' ') || (id ? 'Selesai!' : 'All done!') };
@@ -175,7 +194,12 @@ function scriptCompletion(body) {
   const wantsReminder = /remind|ingatkan|pengingat|reminder/.test(lower);
   const secondsMatch = lower.match(/(\d+)\s*(seconds?|detik)/);
   const minutesMatch = lower.match(/(\d+)\s*(minutes?|menit)/);
-  const wantsMemory = /remember|ingat|remember that/i.test(lower) && !/what do you remember|apa aja yang kamu ingat|apa yang kamu ingat/.test(lower);
+  const asksRecall = /what do you remember|apa aja yang kamu ingat|apa yang kamu ingat|recall|semantic memory|ingatan semantik/.test(lower);
+  const wantsMemory = /remember|ingat/i.test(lower) && !asksRecall;
+
+  if (asksRecall && toolNames.has('recall_memory') && !wantsDoc && !wantsSearch) {
+    return { role: 'assistant', content: '', tool_calls: [toolCall('recall_memory', { query: text.slice(0, 200), top_k: 4 })] };
+  }
 
   if (wantsMemory && toolNames.has('remember')) {
     let fact = text;
@@ -304,6 +328,106 @@ function record(entry) {
   if (REQUESTS.length > 200) REQUESTS.splice(0, REQUESTS.length - 200);
 }
 
+/* --------------------------- voice & memory mocks --------------------------- */
+// Script mode: deterministic Deepgram + Pinecone stand-ins so the voice and
+// semantic-memory paths can be tested offline. Nothing here is used on a Sprite.
+
+const DG_BYTES = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(4096, 0x2a)]);
+const PC_DIM = 1024;
+const PC_STORE = new Map(); // namespace -> Map(id -> { values, metadata })
+
+function scriptTranscript(lang, raw) {
+  if (/silence/i.test(raw)) return '';
+  if (lang === 'id') return 'Ingat aku suka kayu manis di cokelat panas.';
+  return 'Remember I like cinnamon in my hot cocoa.';
+}
+
+function mockDeepgram(res, p, query, raw) {
+  const sub = p.split('/conn_mock_dg/')[1] || '';
+  if (sub.startsWith('v1/listen') || sub.startsWith('listen')) {
+    const lang = query.get('language') === 'id' ? 'id' : 'en';
+    const transcript = scriptTranscript(lang, raw);
+    if (MODE === 'script') record({ connector: 'deepgram', path: 'listen', model: query.get('model'), language: lang, bytes: Buffer.byteLength(raw) });
+    return send(res, 200, {
+      metadata: { duration: Math.max(0.5, Math.round(Buffer.byteLength(raw) / 4000) / 10) },
+      results: { channels: [{ alternatives: [{ transcript, confidence: transcript ? 0.98 : 0 }] }] },
+    });
+  }
+  if (sub.startsWith('v1/speak') || sub.startsWith('v2/speak') || sub.startsWith('speak')) {
+    let body = {};
+    try {
+      body = JSON.parse(raw || '{}');
+    } catch {
+      /* ignore */
+    }
+    const model = query.get('model') || '';
+    // Flux voices live on /v2/speak; asking for one on /v1 is the live error we saw.
+    if (sub.startsWith('v1/speak') && /^flux-/i.test(model)) {
+      return send(res, 400, { err_code: 'V2_MODEL_ON_V1_SPEAK_ENDPOINT', err_msg: 'Flux models are not supported on the `/v1/speak` endpoint' });
+    }
+    if (MODE === 'script') record({ connector: 'deepgram', path: 'speak', api: sub.startsWith('v2/speak') ? 'v2' : 'v1', model, text: String(body.text || '') });
+    res.writeHead(200, { 'content-type': 'audio/mpeg' });
+    return res.end(DG_BYTES);
+  }
+  return send(res, 404, { error: 'mock deepgram: unknown endpoint' });
+}
+
+/** Tiny bag-of-words embedding: shared words mean high cosine similarity. */
+function scriptEmbed(text) {
+  const v = new Array(PC_DIM).fill(0);
+  const words = String(text || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  for (const w of words) {
+    let h = 5381;
+    for (let i = 0; i < w.length; i++) h = ((h * 33) ^ w.charCodeAt(i)) >>> 0;
+    v[h % PC_DIM] += 1;
+  }
+  const norm = Math.sqrt(v.reduce((a, x) => a + x * x, 0)) || 1;
+  return v.map((x) => x / norm);
+}
+
+function cosine(a, b) {
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d += a[i] * b[i];
+  return d;
+}
+
+function mockPinecone(res, p, body) {
+  if (p.endsWith('/embed') || p.includes('/embed?')) {
+    const text = ((body.inputs && body.inputs[0] && body.inputs[0].text) || '').toString();
+    if (MODE === 'script') record({ connector: 'pinecone', path: 'embed', model: body.model, text, inputType: body.parameters && body.parameters.input_type });
+    return send(res, 200, { model: body.model, data: [{ values: scriptEmbed(text) }] });
+  }
+  const m = /\/indexes\/[^/]+\/(vectors\/upsert|query|vectors\/delete)$/.exec(p);
+  if (!m) return send(res, 404, { error: 'mock pinecone: unknown endpoint' });
+  const op = m[1];
+  const ns = String(body.namespace || '');
+  if (!PC_STORE.has(ns)) PC_STORE.set(ns, new Map());
+  const table = PC_STORE.get(ns);
+  if (op === 'vectors/upsert') {
+    for (const vec of body.vectors || []) table.set(String(vec.id), { values: vec.values, metadata: vec.metadata || {} });
+    if (MODE === 'script') record({ connector: 'pinecone', path: 'upsert', namespace: ns, ids: (body.vectors || []).map((v) => String(v.id)) });
+    return send(res, 200, { upsertedCount: (body.vectors || []).length });
+  }
+  if (op === 'query') {
+    const topK = Number(body.topK) || 4;
+    const matches = [...table.entries()]
+      .map(([id, row]) => ({ id, score: Math.round(cosine(row.values, body.vector || []) * 1e6) / 1e6, metadata: row.metadata }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topK)
+      .filter((x) => x.score > 0);
+    if (MODE === 'script') record({ connector: 'pinecone', path: 'query', namespace: ns, topK, ids: matches.map((x) => x.id) });
+    return send(res, 200, { matches });
+  }
+  // vectors/delete
+  if (body.deleteAll) {
+    table.clear();
+  } else {
+    for (const id of body.ids || []) table.delete(String(id));
+  }
+  if (MODE === 'script') record({ connector: 'pinecone', path: 'delete', namespace: ns, ids: body.deleteAll ? '*' : (body.ids || []).map(String) });
+  return send(res, 200, {});
+}
+
 /* -------------------------------- server ------------------------------- */
 
 http
@@ -368,6 +492,18 @@ http
         return send(res, 200, scriptExa(sub, body));
       }
       return proxy(res, `${EXA_BASE}/${sub}`, { 'x-api-key': EXA_KEY }, raw);
+    }
+    if (p.includes('/conn_mock_dg/')) {
+      return mockDeepgram(res, p, url.searchParams, raw);
+    }
+    if (p.includes('/conn_mock_pc/')) {
+      let body = {};
+      try {
+        body = JSON.parse(raw || '{}');
+      } catch {
+        /* ignore */
+      }
+      return mockPinecone(res, p, body);
     }
     send(res, 404, { error: 'mock gateway: no such connector' });
   })

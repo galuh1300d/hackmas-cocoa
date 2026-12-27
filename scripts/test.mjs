@@ -1527,3 +1527,201 @@ test('limits: the upload quota is counted separately from making documents and r
   limiter.reset();
   assert.equal(limiter.tryTool('s1', 'upload').ok, true);
 });
+
+/* ------------------------------- voice (Deepgram) ------------------------------- */
+
+const voice = await import('../lib/voice.mjs');
+
+test('voice: audio content types are normalised and non-audio is refused', () => {
+  assert.equal(voice.audioContentType('audio/webm;codecs=opus'), 'audio/webm');
+  assert.equal(voice.audioContentType('audio/mp4'), 'audio/mp4');
+  assert.equal(voice.audioContentType('audio/x-m4a; charset=binary'), 'audio/mp4');
+  assert.equal(voice.audioContentType('AUDIO/MPEG'), 'audio/mpeg');
+  assert.equal(voice.audioContentType('text/plain'), null);
+  assert.equal(voice.audioContentType('application/json'), null);
+  assert.equal(voice.audioContentType(undefined), null);
+});
+
+test('voice: Deepgram listen path follows the session language', () => {
+  const id = voice.listenPath('id');
+  const en = voice.listenPath('en');
+  assert.match(id, /^\/v1\/listen\?model=nova-3&language=id&smart_format=true&punctuate=true$/);
+  assert.match(en, /language=en/);
+  assert.match(voice.listenPath(undefined), /language=en/);
+  assert.match(voice.listenPath('fr'), /language=en/, 'unknown languages fall back to English');
+});
+
+test('voice: speak path pins an Aura-2 voice and MP3 output', () => {
+  assert.equal(voice.speakPath(), '/v1/speak?model=aura-2-thalia-en&encoding=mp3');
+  assert.equal(voice.speakPath('aura-2-cora-en'), '/v1/speak?model=aura-2-cora-en&encoding=mp3');
+});
+
+test('voice: the Indonesian voice is Deepgram Flux on /v2/speak; English stays Aura-2 on /v1', () => {
+  assert.equal(voice.speakPath('flux-dewi-id'), '/v2/speak?model=flux-dewi-id&encoding=mp3');
+  assert.equal(voice.speakModelFor(undefined, 'id'), 'flux-dewi-id');
+  assert.equal(voice.speakModelFor(undefined, 'en'), 'aura-2-thalia-en');
+  assert.equal(voice.speakModelFor('flux-dewi-id', 'en'), 'flux-dewi-id', 'an explicit string setting applies to every language');
+  assert.equal(voice.speakModelFor({ id: 'flux-dewi-id', en: 'aura-2-cora-en' }, 'id'), 'flux-dewi-id');
+  assert.equal(voice.speakModelFor({ id: 'flux-dewi-id', en: 'aura-2-cora-en' }, 'en'), 'aura-2-cora-en');
+  assert.equal(voice.speakModelFor({}, 'id'), 'flux-dewi-id', 'empty map falls back to the built-in voice');
+  assert.equal(voice.speakModelFor({ id: '   ' }, 'id'), 'flux-dewi-id');
+});
+
+test('voice: parseListen pulls transcript, duration and confidence', () => {
+  const out = voice.parseListen({
+    results: { channels: [{ alternatives: [{ transcript: '  Halo,   aku Koko. ', confidence: 0.97 }] }] },
+    metadata: { duration: 2.34 },
+  });
+  assert.equal(out.text, 'Halo, aku Koko.');
+  assert.equal(out.seconds, 2.34);
+  assert.equal(out.confidence, 0.97);
+  const empty = voice.parseListen({});
+  assert.equal(empty.text, '');
+  assert.equal(empty.seconds, 0);
+  assert.equal(empty.confidence, null);
+});
+
+test('voice: cleanSpeakText strips markdown, links and code, and caps length at a sentence', () => {
+  assert.equal(voice.cleanSpeakText('**Halo** [tautan](https://example.com) https://x.test `kode`\n- satu'), 'Halo tautan kode satu');
+  assert.equal(voice.cleanSpeakText('```js\nconst a = 1;\n```\nHalo juga'), 'Halo juga');
+  const long = 'Kalimat pertama yang cukup panjang untuk diucapkan. '.repeat(30);
+  const cut = voice.cleanSpeakText(long, 200);
+  assert.ok(cut.length <= 201, `cut length ${cut.length}`);
+  assert.ok(cut.endsWith('.') || cut.endsWith('…'));
+  assert.equal(voice.cleanSpeakText('   '), '');
+});
+
+/* ------------------------------ semantic memory (Pinecone) ------------------------------ */
+
+const pinecone = await import('../lib/pinecone.mjs');
+const http = await import('node:http');
+
+test('pinecone: config is only active when the connector is present', () => {
+  assert.equal(pinecone.pineconeReady({ connectors: {} }), false);
+  assert.equal(pinecone.pineconeConfig({ connectors: { pinecone: { id: 'p1' } } }).index, 'cocoa-memory');
+  const cfg = pinecone.pineconeConfig({ connectors: { pinecone: { id: 'p1' } }, pinecone: { index: 'co co/../x', topK: 99 } });
+  assert.equal(cfg.index, 'cocox', 'index name is sanitised');
+  assert.equal(cfg.topK, 10, 'topK is clamped');
+  assert.equal(pinecone.pineconeConfig({ connectors: { pinecone: { id: 'p1' } }, pinecone: { topK: 0 } }).topK, 4);
+});
+
+test('pinecone: upsert, recall and delete go through the connector with the session namespace', async () => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const json = body ? JSON.parse(body) : null;
+      calls.push({ url: req.url, headers: req.headers, body: json });
+      res.setHeader('content-type', 'application/json');
+      if (req.url.startsWith('/v1/gateway/pinecone/p1/embed')) {
+        res.end(JSON.stringify({ data: [{ values: [0.1, 0.2, 0.3] }] }));
+      } else if (req.url.includes('/vectors/upsert')) {
+        res.end(JSON.stringify({ upsertedCount: 1 }));
+      } else if (req.url.includes('/query')) {
+        res.end(JSON.stringify({ matches: [{ id: 'm1', score: 0.9123, metadata: { text: 'Suka kayu manis', category: 'preference' } }] }));
+      } else if (req.url.includes('/vectors/delete')) {
+        res.end(JSON.stringify({}));
+      } else {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'nope' }));
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const cfg = {
+    connectors: { pinecone: { id: 'p1', provider: 'pinecone', base_url: `http://127.0.0.1:${port}/v1/gateway/pinecone/p1` } },
+    pinecone: { index: 'cocoa-memory', model: 'multilingual-e5-large', topK: 4 },
+  };
+  try {
+    const stored = await pinecone.upsertMemory(cfg, 'sid-1', { id: 'm1', text: 'Suka kayu manis', category: 'preference', at: '2026-12-27T10:00:00.000Z' });
+    assert.equal(stored, true);
+    assert.equal(calls[0].url, '/v1/gateway/pinecone/p1/embed');
+    assert.equal(calls[0].body.parameters.input_type, 'passage');
+    assert.equal(calls[0].body.inputs[0].text, 'Suka kayu manis');
+    assert.equal(calls[0].headers['x-pinecone-api-version'], '2025-10');
+    assert.equal(calls[1].url, '/v1/gateway/pinecone/p1/indexes/cocoa-memory/vectors/upsert');
+    assert.equal(calls[1].body.namespace, 'sid-1');
+    assert.equal(calls[1].body.vectors[0].id, 'm1');
+    assert.deepEqual(calls[1].body.vectors[0].values, [0.1, 0.2, 0.3]);
+    assert.equal(calls[1].body.vectors[0].metadata.text, 'Suka kayu manis');
+
+    const found = await pinecone.recall(cfg, 'sid-1', 'apa yang disukai?', { topK: 2 });
+    assert.equal(calls[2].body.parameters.input_type, 'query');
+    assert.equal(calls[3].url, '/v1/gateway/pinecone/p1/indexes/cocoa-memory/query');
+    assert.equal(calls[3].body.namespace, 'sid-1');
+    assert.equal(calls[3].body.topK, 2);
+    assert.deepEqual(calls[3].body.vector, [0.1, 0.2, 0.3]);
+    assert.deepEqual(found, [{ id: 'm1', score: 0.9123, text: 'Suka kayu manis', category: 'preference' }]);
+
+    await pinecone.deleteMemories(cfg, 'sid-1', ['m1']);
+    assert.equal(calls[4].url, '/v1/gateway/pinecone/p1/indexes/cocoa-memory/vectors/delete');
+    assert.deepEqual(calls[4].body, { ids: ['m1'], namespace: 'sid-1' });
+    // an empty id list is a no-op; reset deletes the whole namespace
+    const before = calls.length;
+    await pinecone.deleteMemories(cfg, 'sid-1', []);
+    assert.equal(calls.length, before);
+    await pinecone.deleteMemories(cfg, 'sid-1', null);
+    assert.deepEqual(calls.at(-1).body, { deleteAll: true, namespace: 'sid-1' });
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('pinecone: a gateway failure surfaces as an error the tool can report', async () => {
+  const server = http.createServer((req, res) => {
+    res.statusCode = 503;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ error: { message: 'provider down' } }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const cfg = { connectors: { pinecone: { id: 'p1', provider: 'pinecone', base_url: `http://127.0.0.1:${port}/v1/gateway/pinecone/p1` } } };
+  try {
+    await assert.rejects(() => pinecone.embed(cfg, 'halo'), /HTTP 503: provider down/);
+    await assert.rejects(() => pinecone.recall(cfg, 'sid', 'halo'), /HTTP 503/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('voice: binary gatewayFetch returns audio bytes and content type without JSON parsing', async () => {
+  const { gatewayFetch } = await import('../lib/gateway.mjs');
+  const sentBodies = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      sentBodies.push(Buffer.byteLength(body));
+      res.setHeader('content-type', 'audio/mpeg');
+      res.end(Buffer.from([0x49, 0x44, 0x33, 0x01, 0x02]));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const cfg = { connectors: { deepgram: { id: 'd1', provider: 'deepgram', base_url: `http://127.0.0.1:${port}/v1/gateway/deepgram/d1` } } };
+  try {
+    const out = await gatewayFetch(cfg, 'deepgram', '/v1/speak?model=aura-2-thalia-en', { body: { text: 'Halo' }, binary: true });
+    assert.equal(out.contentType, 'audio/mpeg');
+    assert.deepEqual([...out.bytes], [0x49, 0x44, 0x33, 0x01, 0x02]);
+    // raw audio upload for listening: the body is sent untouched (not JSON-wrapped)
+    const listen = await gatewayFetch(cfg, 'deepgram', '/v1/listen', { headers: { 'content-type': 'audio/webm' }, body: new Uint8Array([1, 2, 3]) });
+    assert.ok(listen !== undefined, 'listening request resolves');
+    assert.equal(sentBodies.at(-1), 3, 'the audio bytes reached the gateway as-is');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('limits: voice and semantic-memory quotas are separate from chat turns', () => {
+  const limiter = createLimiter(mergeLimits(DEFAULT_LIMITS, { voice: { sessionDayMax: 1, globalDayMax: 10, speakSessionDayMax: 1, speakGlobalDayMax: 10 }, tools: { memorySessionDayMax: 1, memoryGlobalDayMax: 10 } }));
+  assert.equal(limiter.tryTool('s1', 'voice').ok, true);
+  assert.equal(limiter.tryTool('s1', 'voice').ok, false);
+  assert.equal(limiter.tryTool('s1', 'speak').ok, true, 'listening does not eat the speaking quota');
+  assert.equal(limiter.tryTool('s1', 'speak').ok, false);
+  assert.equal(limiter.tryTool('s1', 'memory').ok, true, 'nor the semantic recall quota');
+  assert.equal(limiter.tryTool('s1', 'memory').ok, false);
+  limiter.reset();
+  assert.equal(limiter.tryTool('s1', 'voice').ok, true);
+});

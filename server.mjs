@@ -5,7 +5,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, loadConfig } from './lib/config.mjs';
-import { gatewayList } from './lib/gateway.mjs';
+import { gatewayList, gatewayFetch } from './lib/gateway.mjs';
+import { listenPath, speakPath, speakModelFor, parseListen, audioContentType, cleanSpeakText, SPEAK_MODEL as SPEAK_MODEL_FALLBACK } from './lib/voice.mjs';
+import { pineconeReady, upsertMemory, deleteMemories } from './lib/pinecone.mjs';
 import { runAgent } from './lib/agent.mjs';
 import { tick } from './lib/tick.mjs';
 import { createLimiter } from './lib/limits.mjs';
@@ -53,7 +55,7 @@ const MIME = {
 };
 
 const HTML_CSP =
-  "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 function json(res, status, payload, extra = {}) {
   if (res.headersSent) return res.end();
@@ -245,7 +247,7 @@ function publicToolEvents(events) {
     const r = e.result || {};
     const ok = r.ok !== false;
     const safe = { name: e.name, ok, args: e.args || {} };
-    if (e.name === 'remember') safe.result = { ok: r.ok, saved: r.saved ? pick(r.saved, ['id', 'text', 'category', 'at']) : null, duplicate: Boolean(r.duplicate), error: r.error };
+    if (e.name === 'remember') safe.result = { ok: r.ok, saved: r.saved ? pick(r.saved, ['id', 'text', 'category', 'at']) : null, duplicate: Boolean(r.duplicate), semantic: Boolean(r.semantic), error: r.error };
     else if (e.name === 'set_reminder') safe.result = { ok: r.ok, reminder: r.reminder ? pick(r.reminder, ['id', 'text', 'when', 'at', 'demo']) : null, when_local: r.when_local, error: r.error };
     else if (e.name === 'web_search') safe.result = { ok: r.ok, query: r.query, results: (r.results || []).slice(0, 3).map((x) => pick(x, ['title', 'url', 'snippet'])), error: r.error, code: r.code };
     else if (e.name === 'read_page') safe.result = { ok: r.ok, url: r.url, title: r.title, error: r.error, code: r.code };
@@ -263,6 +265,16 @@ function publicToolEvents(events) {
         offset: r.offset,
         next_offset: r.next_offset,
         total_chars: r.total_chars,
+        error: r.error,
+        code: r.code,
+      };
+    else if (e.name === 'recall_memory')
+      safe.result = {
+        ok: r.ok,
+        query: r.query,
+        count: r.count || 0,
+        matches: (r.matches || []).slice(0, 5).map((m) => pick(m, ['id', 'text', 'category', 'score'])),
+        engine: r.engine,
         error: r.error,
         code: r.code,
       };
@@ -539,6 +551,74 @@ async function route(req, res) {
       }
     }
 
+    /* ------------------------------- voice ----------------------------- */
+    // Speech-to-text: raw audio bytes → Deepgram Nova-3 via the connector.
+    if (method === 'POST' && p === '/api/voice/transcribe') {
+      const s = pickSession(req, res, cfg);
+      const vlim = (cfg.limits && cfg.limits.voice) || {};
+      const maxBytes = vlim.maxAudioBytes || 2 * 1024 * 1024;
+      let raw;
+      try {
+        raw = await readRawBody(req, maxBytes);
+      } catch (err) {
+        const tooBig = err.code === 'too_large';
+        return json(res, tooBig ? 413 : 400, { error: msg(tooBig ? 'voiceTooLarge' : 'voiceEmpty', s.lang), code: tooBig ? 'voice_too_large' : 'voice_empty' });
+      }
+      const ctype = audioContentType(req.headers['content-type']);
+      if (!ctype) return json(res, 400, { error: msg('voiceBadType', s.lang), code: 'voice_bad_type' });
+      if (!raw.length) return json(res, 400, { error: msg('voiceEmpty', s.lang), code: 'voice_empty' });
+      if (raw.length > maxBytes) return json(res, 413, { error: msg('voiceTooLarge', s.lang), code: 'voice_too_large' });
+      const quota = limiter.tryTool(s.id, 'voice');
+      if (!quota.ok) return json(res, 429, { error: msg('voiceQuota', s.lang), code: 'voice_quota' });
+      let out;
+      try {
+        out = await gatewayFetch(cfg, 'deepgram', listenPath(s.lang), { method: 'POST', headers: { 'content-type': ctype }, body: raw, timeoutMs: 45000 });
+      } catch (err) {
+        console.error('[voice] listen failed:', err.message);
+        return json(res, err.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+      }
+      const heard = parseListen(out);
+      if (!heard.text) return json(res, 422, { error: msg('voiceNoSpeech', s.lang), code: 'voice_no_speech' });
+      return json(res, 200, { ok: true, text: heard.text, seconds: Math.round(heard.seconds * 10) / 10, confidence: heard.confidence, lang: s.lang });
+    }
+
+    // Text-to-speech: JSON text → Deepgram Aura-2 MP3 via the connector.
+    if (method === 'POST' && p === '/api/voice/speak') {
+      const s = pickSession(req, res, cfg);
+      let body;
+      try {
+        body = await readBody(req, 64_000);
+      } catch (err) {
+        return json(res, err.status || 400, { error: msg('badJson', s.lang) });
+      }
+      const vlim = (cfg.limits && cfg.limits.voice) || {};
+      const text = cleanSpeakText(body.text, vlim.maxSpeakChars || 600);
+      if (!text) return json(res, 400, { error: msg('speakEmpty', s.lang), code: 'speak_empty' });
+      const quota = limiter.tryTool(s.id, 'speak');
+      if (!quota.ok) return json(res, 429, { error: msg('voiceQuota', s.lang), code: 'voice_quota' });
+      const model = speakModelFor(cfg.voice && cfg.voice.speakModel, s.lang);
+      let out;
+      try {
+        out = await gatewayFetch(cfg, 'deepgram', speakPath(model), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
+      } catch (err) {
+        // The language voice (e.g. Flux Indonesian) can be unavailable for an
+        // account: fall back to the always-on Aura-2 voice rather than silence.
+        if (model === SPEAK_MODEL_FALLBACK) {
+          console.error('[voice] speak failed:', err.message);
+          return json(res, err.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+        }
+        try {
+          out = await gatewayFetch(cfg, 'deepgram', speakPath(SPEAK_MODEL_FALLBACK), { method: 'POST', body: { text }, binary: true, timeoutMs: 30000 });
+        } catch (err2) {
+          console.error('[voice] speak failed (language voice and fallback):', err.message, '|', err2.message);
+          return json(res, err2.status === 503 ? 503 : 502, { error: msg('voiceDown', s.lang), code: 'voice_down' });
+        }
+      }
+      const type = out.contentType && out.contentType.startsWith('audio/') ? out.contentType : 'audio/mpeg';
+      res.writeHead(200, { 'content-type': type, 'content-length': out.bytes.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(out.bytes);
+    }
+
     /* --------------------------- documents ----------------------------- */
     if ((method === 'GET' || method === 'HEAD') && p.startsWith('/api/documents/')) {
       // Only the session that owns a document may download it. No new session
@@ -590,6 +670,13 @@ async function route(req, res) {
       }
       try {
         const item = store.addMemory(s.id, body.fact, body.category);
+        if (!item.duplicate && pineconeReady(cfg)) {
+          try {
+            await upsertMemory(cfg, s.id, item);
+          } catch (err) {
+            console.error('[pinecone] upsert failed:', err.message);
+          }
+        }
         return json(res, 200, { ok: true, item });
       } catch (err) {
         return json(res, 400, { error: msg('factRequired', s.lang), code: err.code });
@@ -598,7 +685,15 @@ async function route(req, res) {
     if (method === 'DELETE' && p.startsWith('/api/memory/')) {
       const s = pickSession(req, res, cfg);
       const id = decodeURIComponent(p.slice('/api/memory/'.length));
-      return json(res, 200, { ok: true, removed: store.removeMemory(s.id, id) });
+      const removed = store.removeMemory(s.id, id);
+      if (removed > 0 && pineconeReady(cfg)) {
+        try {
+          await deleteMemories(cfg, s.id, [id]);
+        } catch (err) {
+          console.error('[pinecone] delete failed:', err.message);
+        }
+      }
+      return json(res, 200, { ok: true, removed });
     }
 
     /* ---------------------------- reminders ---------------------------- */
@@ -633,7 +728,15 @@ async function route(req, res) {
 
     if (method === 'POST' && p === '/api/reset') {
       const s = pickSession(req, res, cfg);
-      return json(res, 200, { ok: true, counts: store.resetSession(s.id) });
+      const counts = store.resetSession(s.id);
+      if (pineconeReady(cfg)) {
+        try {
+          await deleteMemories(cfg, s.id, null);
+        } catch (err) {
+          console.error('[pinecone] namespace reset failed:', err.message);
+        }
+      }
+      return json(res, 200, { ok: true, counts });
     }
 
     return json(res, 404, { error: 'not found' });

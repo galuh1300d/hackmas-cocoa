@@ -788,6 +788,109 @@ async function main() {
   check('after reset an old upload link is gone → 404', !upAfter || upAfter.status === 404, `got ${upAfter?.status}`);
   check('reset does not touch the other guest', ((await V.api('/api/state')).json?.documents || []).length === 0);
 
+  console.log('16. voice (Deepgram) and semantic memory (Pinecone) through the connectors');
+  const W = makeClient();
+  const rawPost = async (client, url, body, headers = {}) => {
+    const res = await fetch(`${BASE}${url}`, { method: 'POST', headers: { cookie: client.cookie, ...headers }, body, redirect: 'manual' });
+    const buf = Buffer.from(await res.arrayBuffer());
+    let json = null;
+    try {
+      json = JSON.parse(buf.toString('utf8'));
+    } catch {
+      /* binary (audio) */
+    }
+    return { status: res.status, headers: res.headers, buf, json };
+  };
+  // Validation never reaches a provider: safe on the mock and on the live Sprite.
+  const vBadType = await rawPost(W, '/api/voice/transcribe', Buffer.from('not audio'), { 'content-type': 'text/plain' });
+  check('transcribe with a non-audio content type → 400 voice_bad_type', vBadType.status === 400 && vBadType.json?.code === 'voice_bad_type', `status=${vBadType.status} ${vBadType.json?.code}`);
+  const vEmpty = await rawPost(W, '/api/voice/transcribe', Buffer.alloc(0), { 'content-type': 'audio/webm' });
+  check('transcribe with an empty clip → 400 voice_empty', vEmpty.status === 400 && vEmpty.json?.code === 'voice_empty', `status=${vEmpty.status} ${vEmpty.json?.code}`);
+  const vHuge = await rawPost(W, '/api/voice/transcribe', Buffer.alloc(2 * 1024 * 1024 + 16, 1), { 'content-type': 'audio/webm' });
+  check('transcribe with a clip over 2 MB → 413 voice_too_large', vHuge.status === 413 && vHuge.json?.code === 'voice_too_large', `status=${vHuge.status} ${vHuge.json?.code}`);
+  const sEmpty = await W.api('/api/voice/speak', { method: 'POST', body: { text: '   ' } });
+  check('speak with only whitespace → 400 speak_empty', sEmpty.status === 400 && sEmpty.json?.code === 'speak_empty', `status=${sEmpty.status} ${sEmpty.json?.code}`);
+  const sBadJson = await rawPost(W, '/api/voice/speak', Buffer.from('{not json'), { 'content-type': 'application/json' });
+  check('speak with malformed JSON → 400', sBadJson.status === 400, `status=${sBadJson.status}`);
+  // One real speak call (Deepgram on the live Sprite, the mock locally): audio bytes back.
+  const mockStart16 = MOCK_ADMIN ? ((await mockGet(0)).at(-1) || { seq: 0 }).seq : 0;
+  const sOk = await rawPost(W, '/api/voice/speak', Buffer.from(JSON.stringify({ text: '**Halo**! Aku Cocoa. [Sumber](https://example.com/x) https://example.com/y' })), { 'content-type': 'application/json' });
+  check('speak → 200 audio/mpeg bytes', sOk.status === 200 && /^audio\//.test(sOk.headers.get('content-type') || '') && sOk.buf.length > 500, `status=${sOk.status} type=${sOk.headers.get('content-type')} bytes=${sOk.buf.length}`);
+  check('speak response is private and not sniffed', sOk.headers.get('cache-control') === 'no-store' && sOk.headers.get('x-content-type-options') === 'nosniff', `cache=${sOk.headers.get('cache-control')} nosniff=${sOk.headers.get('x-content-type-options')}`);
+  check('app.js ships the microphone and read-aloud controls', (await (await fetch(`${BASE}/app.js`)).text()).includes('/api/voice/transcribe'));
+  check('index.html has the mic button', (await (await fetch(`${BASE}/`)).text()).includes('id="mic"'));
+
+  if (MOCK_ADMIN) {
+    // Scripted gateway: the audio content is opaque, so the mock returns a fixed
+    // transcript per language and keeps vectors in memory.
+    const wsid = W.cookie.replace(/^cocoa_sid=/, '');
+    const heardEn = await rawPost(W, '/api/voice/transcribe', Buffer.from('fake-webm-audio-0123456789'), { 'content-type': 'audio/webm;codecs=opus' });
+    check('transcribe (English) → 200 transcript', heardEn.status === 200 && /cinnamon/i.test(heardEn.json?.text || ''), `status=${heardEn.status} ${heardEn.json?.text || heardEn.buf.toString().slice(0, 120)}`);
+    check('transcribe returns duration, confidence and the session language', typeof heardEn.json?.seconds === 'number' && typeof heardEn.json?.confidence === 'number' && heardEn.json?.lang === 'en', JSON.stringify(heardEn.json));
+    const heardSilence = await rawPost(W, '/api/voice/transcribe', Buffer.from('silence-please'), { 'content-type': 'audio/webm' });
+    check('transcribe with no speech → 422 voice_no_speech', heardSilence.status === 422 && heardSilence.json?.code === 'voice_no_speech', `status=${heardSilence.status} ${heardSilence.json?.code}`);
+    // The transcript becomes a chat message: Cocoa remembers it in SQLite AND Pinecone.
+    const said = await W.api('/api/chat', { method: 'POST', body: { text: heardEn.json.text, history: [] } });
+    const wEvents = said.json?.toolEvents || [];
+    const wRemember = wEvents.find((e) => e.name === 'remember' && e.result?.ok);
+    check('voice transcript → chat turn calls remember', said.status === 200 && Boolean(wRemember) && /cinnamon/i.test(wRemember.result.saved?.text || ''), `status=${said.status} events=${wEvents.map((e) => e.name).join(',')}`);
+    check('the remembered fact is stored in Pinecone too (semantic: true)', wRemember?.result?.semantic === true, JSON.stringify(wRemember?.result || {}).slice(0, 200));
+    const wState = await W.api('/api/state');
+    check('state shows the memory from the voice turn', (wState.json?.memory || []).some((m) => /cinnamon/i.test(m.text)), JSON.stringify(wState.json?.memory));
+    // Semantic recall asks Pinecone with the query embedding.
+    await sleep(1700); // cooldown between chat turns
+    const recalled = await W.api('/api/chat', { method: 'POST', body: { text: 'What do you remember about cinnamon?', history: [] } });
+    const rEvent = (recalled.json?.toolEvents || []).find((e) => e.name === 'recall_memory');
+    check('semantic recall calls recall_memory', recalled.status === 200 && Boolean(rEvent?.result?.ok), `status=${recalled.status} events=${(recalled.json?.toolEvents || []).map((e) => e.name).join(',')}`);
+    check('recall_memory finds the saved fact via Pinecone', rEvent?.result?.engine === 'pinecone' && rEvent?.result?.count >= 1 && /cinnamon/i.test(rEvent?.result?.matches?.[0]?.text || ''), JSON.stringify(rEvent?.result || {}).slice(0, 240));
+    check('the recall reply mentions the remembered fact', /cinnamon/i.test(recalled.json?.reply || ''), (recalled.json?.reply || '').slice(0, 140));
+    const pReqs = (await mockGet(mockStart16)).filter((r) => r.connector === 'pinecone');
+    check('vectors were embedded and upserted through the Pinecone connector', pReqs.some((r) => r.path === 'embed' && r.inputType === 'passage') && pReqs.some((r) => r.path === 'upsert' && r.namespace === wsid), JSON.stringify(pReqs.map((r) => `${r.path}:${r.namespace || ''}`).slice(0, 8)));
+    check('recall queried the session namespace with the query embedding', pReqs.some((r) => r.path === 'embed' && r.inputType === 'query') && pReqs.some((r) => r.path === 'query' && r.namespace === wsid && r.ids.length >= 1), JSON.stringify(pReqs.map((r) => `${r.path}:${r.namespace || ''}`).slice(0, 10)));
+    const dReqs = (await mockGet(mockStart16)).filter((r) => r.connector === 'deepgram');
+    check('speak sent the markdown-cleaned text to Deepgram', dReqs.some((r) => r.path === 'speak' && r.text.includes('Halo! Aku Cocoa.') && !/[*]|https?:\/\/|\]\(/.test(r.text)), JSON.stringify(dReqs.find((r) => r.path === 'speak') || {}).slice(0, 200));
+    check('listen used Nova-3 with the session language', dReqs.some((r) => r.path === 'listen' && r.model === 'nova-3' && r.language === 'en'), JSON.stringify(dReqs.find((r) => r.path === 'listen') || {}));
+
+    // Another guest has their own Pinecone namespace: nothing leaks across.
+    const X = makeClient();
+    const x0 = await X.api('/api/state');
+    const recalledX = await X.api('/api/chat', { method: 'POST', body: { text: 'What do you remember about cinnamon?', history: [] } });
+    const xEvent = (recalledX.json?.toolEvents || []).find((e) => e.name === 'recall_memory');
+    check('another guest’s semantic recall finds nothing (private namespace)', recalledX.status === 200 && xEvent?.result?.ok === true && xEvent?.result?.count === 0, JSON.stringify(xEvent?.result || {}).slice(0, 200));
+    check('the other guest’s query used their own namespace', (await mockGet(mockStart16)).filter((r) => r.connector === 'pinecone' && r.path === 'query').some((r) => r.namespace === X.cookie.replace(/^cocoa_sid=/, '') && r.namespace !== wsid));
+    void x0;
+
+    // Pulling the thread removes the vector; forgetting reaches Pinecone.
+    const memId = (wState.json?.memory || [])[0]?.id;
+    const delStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    const pulled = await W.api(`/api/memory/${memId}`, { method: 'DELETE' });
+    const delReqs = (await mockGet(delStart)).filter((r) => r.connector === 'pinecone');
+    check('pulling the thread deletes its vector from Pinecone', pulled.status === 200 && delReqs.some((r) => r.path === 'delete' && r.namespace === wsid && r.ids.includes(memId)), `status=${pulled.status} reqs=${JSON.stringify(delReqs.map((r) => r.path + ':' + r.ids))}`);
+    await sleep(1700);
+    const afterPull = await W.api('/api/chat', { method: 'POST', body: { text: 'What do you remember about cinnamon?', history: [] } });
+    const afterEvent = (afterPull.json?.toolEvents || []).find((e) => e.name === 'recall_memory');
+    check('after pulling, semantic recall no longer returns it', afterEvent?.result?.ok === true && afterEvent?.result?.count === 0, JSON.stringify(afterEvent?.result || {}).slice(0, 200));
+
+    // Indonesian guest: listen asks Deepgram for Bahasa Indonesia and the transcript is Indonesian.
+    await W.api('/api/lang', { method: 'POST', body: { lang: 'id' } });
+    const heardId = await rawPost(W, '/api/voice/transcribe', Buffer.from('fake-webm-audio-indonesia'), { 'content-type': 'audio/mp4' });
+    check('transcribe (Indonesian) → 200 Indonesian transcript', heardId.status === 200 && /kayu manis/i.test(heardId.json?.text || '') && heardId.json?.lang === 'id', `status=${heardId.status} ${heardId.json?.text || ''}`);
+    const dgId = (await mockGet(mockStart16)).filter((r) => r.connector === 'deepgram' && r.path === 'listen').at(-1);
+    check('listen asked for language=id', dgId?.language === 'id', JSON.stringify(dgId || {}));
+    const spokeId = await rawPost(W, '/api/voice/speak', Buffer.from(JSON.stringify({ text: 'Halo, aku Cocoa.' })), { 'content-type': 'application/json' });
+    const dgSpokeId = (await mockGet(mockStart16)).filter((r) => r.connector === 'deepgram' && r.path === 'speak').at(-1);
+    check('Indonesian speak uses the Flux voice on /v2/speak', spokeId.status === 200 && dgSpokeId?.api === 'v2' && dgSpokeId?.model === 'flux-dewi-id' && dgSpokeId?.text === 'Halo, aku Cocoa.', `status=${spokeId.status} ${JSON.stringify(dgSpokeId || {})}`);
+    await W.api('/api/lang', { method: 'POST', body: { lang: 'en' } });
+
+    // Reset deletes the whole session namespace in Pinecone.
+    const resetStart = ((await mockGet(0)).at(-1) || { seq: 0 }).seq;
+    const wReset = await W.api('/api/reset', { method: 'POST', body: {} });
+    const resetReqs = (await mockGet(resetStart)).filter((r) => r.connector === 'pinecone');
+    check('reset clears this session’s Pinecone namespace (deleteAll)', wReset.status === 200 && resetReqs.some((r) => r.path === 'delete' && r.namespace === wsid && r.ids.includes('*')), `status=${wReset.status} reqs=${JSON.stringify(resetReqs.map((r) => r.path + ':' + r.ids))}`);
+  } else if (MOCK_ADMIN === '') {
+    skipped('Deepgram listen transcript + Pinecone semantic-recall checks (need MOCK_ADMIN_URL pointing at the scripted gateway)');
+  }
+
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);
 }
 
