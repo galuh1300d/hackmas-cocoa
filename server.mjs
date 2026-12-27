@@ -16,7 +16,6 @@ import { demoKindForText, DEMO, sampleBriefing, msg, formatWhen, isBriefingForTo
 import * as store from './lib/store.mjs';
 import { advanceDemoKnit } from './lib/demo.mjs';
 import { chatContextVersion } from './lib/context.mjs';
-import { findRender, publicRender, renderPaths, renderReady } from './lib/blender/render.mjs';
 import { classifyUpload, extractDocument, MAX_UPLOAD_BYTES } from './lib/extract.mjs';
 import {
   parseCookies,
@@ -148,35 +147,6 @@ function serveStatic(res, relPath, method) {
   }
   const headers = path.extname(target) === '.html' ? { 'content-security-policy': HTML_CSP, 'referrer-policy': 'no-referrer' } : {};
   serveFile(res, target, { headers });
-}
-
-/** Serve one file with Range support (renders: MP4 and poster — private to their session). */
-function serveRangeFile(req, res, file, type, cache) {
-  const stat = fs.statSync(file);
-  if (req.method === 'HEAD') {
-    res.writeHead(200, { 'content-type': type, 'content-length': stat.size, 'accept-ranges': 'bytes', 'cache-control': cache });
-    return res.end();
-  }
-  const range = req.headers.range;
-  if (range) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range));
-    if (m) {
-      const start = m[1] ? Number(m[1]) : 0;
-      const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
-      if (start <= end && start < stat.size) {
-        res.writeHead(206, {
-          'content-type': type,
-          'content-range': `bytes ${start}-${end}/${stat.size}`,
-          'accept-ranges': 'bytes',
-          'content-length': end - start + 1,
-          'cache-control': cache,
-        });
-        return fs.createReadStream(file, { start, end }).pipe(res);
-      }
-    }
-  }
-  res.writeHead(200, { 'content-type': type, 'content-length': stat.size, 'accept-ranges': 'bytes', 'cache-control': cache });
-  fs.createReadStream(file).pipe(res);
 }
 
 /** Serve the recorded demo video / stills (also the fallback when a provider is down). */
@@ -337,13 +307,6 @@ function publicToolEvents(events) {
         error: r.error,
         code: r.code,
       };
-    else if (e.name === 'render_blender')
-      safe.result = {
-        ok: r.ok,
-        render: r.render ? pick(r.render, ['id', 'title', 'camera', 'width', 'height', 'fps', 'frames', 'seconds', 'samples', 'engine', 'state', 'videoUrl', 'posterUrl']) : null,
-        error: r.error,
-        code: r.code,
-      };
     else if (e.name === 'list_reminders') safe.result = { ok: r.ok, count: (r.reminders || []).length };
     else if (e.name === 'forget') safe.result = { ok: r.ok, removed: r.removed };
     else safe.result = { ok: r.ok, error: r.error };
@@ -422,7 +385,6 @@ async function route(req, res) {
       now: new Date().toISOString(),
       ...status,
       provider: providerSummary(),
-      render: { ready: renderReady(cfg), engine: 'Blender Cycles' },
     });
   }
 
@@ -730,31 +692,6 @@ async function route(req, res) {
       const type = out.contentType && out.contentType.startsWith('audio/') ? out.contentType : 'audio/mpeg';
       res.writeHead(200, { 'content-type': type, 'content-length': out.bytes.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       return res.end(out.bytes);
-    }
-
-    /* ----------------------------- renders ----------------------------- */
-    // A render belongs to the session that asked for it: the card polls the
-    // JSON status, then plays the MP4 and shows its first frame as poster.
-    if (method === 'GET' || method === 'HEAD') {
-      const rm = /^\/api\/render\/(r_[a-f0-9]{8})(?:\.mp4|\/poster\.png)?$/.exec(p);
-      if (rm) {
-        const sidCookie = parseCookies(req)[COOKIE];
-        const s = sidCookie ? resumeSession(sidCookie, cfg.limits) : null;
-        const job = s ? findRender(rm[1]) : null;
-        if (!job || job.sid !== s.id) return json(res, 404, { error: 'not found' });
-        if (p.endsWith('.mp4')) {
-          const { mp4 } = renderPaths(job.id);
-          if (job.state !== 'done' || !fs.existsSync(mp4)) return json(res, 409, { error: 'render not ready', code: 'render_not_ready' });
-          return serveRangeFile(req, res, mp4, 'video/mp4', 'private, max-age=3600');
-        }
-        if (p.endsWith('/poster.png')) {
-          const { poster } = renderPaths(job.id);
-          if (job.state !== 'done' || !fs.existsSync(poster)) return json(res, 404, { error: 'not found' });
-          return serveRangeFile(req, res, poster, 'image/png', 'private, max-age=3600');
-        }
-        res.setHeader('cache-control', 'no-store');
-        return json(res, 200, publicRender(job));
-      }
     }
 
     /* --------------------------- documents ----------------------------- */

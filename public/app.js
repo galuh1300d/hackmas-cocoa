@@ -138,25 +138,6 @@ const T = {
     chipBoxRead: '📦 Box file read',
     chipBoxReadFail: '📦 Box file not read',
     boxOpen: 'Open in Box',
-    chipRenderFail: '🎬 Blender render failed',
-    renderTitle: 'Render · Blender',
-    renderStarting: 'starting Blender…',
-    renderRendering: 'rendering…',
-    renderEncoding: 'encoding MP4…',
-    renderDone: 'done',
-    renderFailed: 'render failed — try again',
-    renderSamples: (n) => `${n} samples`,
-    renderCamera: (c) => `camera ${c}`,
-    renderCamNormal: 'normal',
-    renderCamSlow: 'slow',
-    renderCamFast: 'fast',
-    renderFrame: 'Frame',
-    renderPerFrame: 's/frame',
-    renderEta: (s) => (s >= 60 ? `~${Math.ceil(s / 60)} min left` : `~${s} s left`),
-    renderCanResume: 'Cycles runs on Cocoa’s Sprite — you can close the tab, Blender keeps going.',
-    renderClip: (s) => `${s} s clip`,
-    renderFramesWord: 'frames',
-    renderDownload: '⬇ MP4',
     micTitle: 'Tap to talk, tap again to send',
     micAria: 'Record a voice message',
     micStopTitle: 'Tap to stop and send',
@@ -304,25 +285,6 @@ const T = {
     chipBoxRead: '📦 file Box dibaca',
     chipBoxReadFail: '📦 file Box gagal dibaca',
     boxOpen: 'Buka di Box',
-    chipRenderFail: '🎬 render Blender gagal',
-    renderTitle: 'Render · Blender',
-    renderStarting: 'menyalakan Blender…',
-    renderRendering: 'merender…',
-    renderEncoding: 'mengemas MP4…',
-    renderDone: 'selesai',
-    renderFailed: 'render gagal — coba lagi',
-    renderSamples: (n) => `${n} sampel`,
-    renderCamera: (c) => `kamera ${c}`,
-    renderCamNormal: 'normal',
-    renderCamSlow: 'pelan',
-    renderCamFast: 'cepat',
-    renderFrame: 'Frame',
-    renderPerFrame: 'dtk/frame',
-    renderEta: (s) => (s >= 60 ? `sisa ~${Math.ceil(s / 60)} mnt` : `sisa ~${s} dtk`),
-    renderCanResume: 'Cycles jalan di Sprite Cocoa — tab boleh ditutup, Blender terus merender.',
-    renderClip: (s) => `klip ${s} dtk`,
-    renderFramesWord: 'frame',
-    renderDownload: '⬇ MP4',
     micTitle: 'Tekan untuk bicara, tekan lagi untuk kirim',
     micAria: 'Rekam pesan suara',
     micStopTitle: 'Tekan untuk berhenti dan kirim',
@@ -970,192 +932,6 @@ function renderDocuments() {
   box.append(h, note, list);
 }
 
-/* --------------------------- Blender render card --------------------------- */
-
-const RENDER_ID_RE = /^r_[a-f0-9]{8}$/;
-const RENDER_MP4_RE = /^\/api\/render\/(r_[a-f0-9]{8})\.mp4$/;
-
-function renderCamLabel(cam) {
-  if (cam === 'slow') return t('renderCamSlow');
-  if (cam === 'fast') return t('renderCamFast');
-  return t('renderCamNormal');
-}
-
-function renderMetaBits(r) {
-  const bits = [r.engine || 'Cycles'];
-  if (r.width && r.height) bits.push(`${r.width}×${r.height}`);
-  if (r.fps) bits.push(`${r.fps} fps`);
-  if (r.samples) bits.push(t('renderSamples', r.samples));
-  bits.push(t('renderCamera', renderCamLabel(r.camera || 'normal')));
-  return bits.join(' · ');
-}
-
-// Paint every piece of a render card from a job snapshot (the /api/render JSON).
-function paintRenderCard(card, r) {
-  const total = Math.max(0, Number(r.total || r.frames) || 0);
-  const frame = Math.min(total, Math.max(0, Number(r.frame) || 0));
-  card.dataset.state = r.state || 'rendering';
-  const titleEl = card.querySelector('.render-title');
-  if (titleEl && r.title) titleEl.textContent = r.title;
-  const meta = card.querySelector('.render-meta');
-  if (meta) meta.textContent = renderMetaBits(r);
-  const stateEl = card.querySelector('.render-state');
-  const bar = card.querySelector('.render-bar');
-  const fill = card.querySelector('.render-bar span');
-  const count = card.querySelector('.render-count');
-  const pace = card.querySelector('.render-pace');
-  const note = card.querySelector('.render-note');
-  const slot = card.querySelector('.render-video-slot');
-
-  if (r.state === 'done') {
-    stateEl.textContent = `✅ ${t('renderDone')}`;
-    stateEl.classList.remove('fail');
-    stateEl.classList.add('done');
-    bar.hidden = true;
-    note.hidden = true;
-    count.textContent = `${t('renderFrame')} ${frame} / ${total}`;
-    pace.textContent = t('renderClip', Math.round((Number(r.seconds) || 0) * 10) / 10);
-    if (!slot.querySelector('video') && typeof r.videoUrl === 'string' && RENDER_MP4_RE.test(r.videoUrl)) {
-      const wrap = document.createElement('div');
-      wrap.className = 'render-player';
-      const video = document.createElement('video');
-      video.className = 'render-video';
-      video.src = r.videoUrl;
-      if (typeof r.posterUrl === 'string' && /^\/api\/render\/r_[a-f0-9]{8}\/poster\.png$/.test(r.posterUrl)) video.poster = r.posterUrl;
-      video.controls = true;
-      video.loop = true;
-      video.muted = true;
-      video.autoplay = true;
-      video.playsInline = true;
-      video.preload = 'auto';
-      video.setAttribute('aria-label', r.title || t('renderTitle'));
-      wrap.appendChild(video);
-      const row = document.createElement('div');
-      row.className = 'render-actions';
-      const info = document.createElement('span');
-      info.className = 'render-info';
-      info.textContent = `${r.engine || 'Cycles'} · ${total} ${t('renderFramesWord')}`;
-      const dl = document.createElement('a');
-      dl.className = 'render-dl';
-      dl.href = r.videoUrl;
-      dl.setAttribute('download', 'cocoa-blender.mp4');
-      dl.textContent = t('renderDownload');
-      row.append(info, dl);
-      wrap.appendChild(row);
-      slot.replaceChildren(wrap);
-    }
-    return;
-  }
-
-  if (r.state === 'failed') {
-    stateEl.textContent = `⚠️ ${t('renderFailed')}`;
-    stateEl.classList.remove('done');
-    stateEl.classList.add('fail');
-    bar.hidden = true;
-    note.hidden = true;
-    fill.style.width = '0%';
-    count.textContent = '';
-    pace.textContent = '';
-    slot.replaceChildren();
-    return;
-  }
-
-  stateEl.classList.remove('done', 'fail');
-  stateEl.textContent = r.state === 'encoding' ? t('renderEncoding') : r.state === 'starting' ? t('renderStarting') : t('renderRendering');
-  bar.hidden = false;
-  note.hidden = false;
-  fill.style.width = `${total ? Math.round((frame / total) * 100) : 0}%`;
-  count.textContent = `${t('renderFrame')} ${frame} / ${total}`;
-  const bits = [];
-  if (r.state === 'encoding') bits.push(t('renderEncoding'));
-  else {
-    if (r.secPerFrame) bits.push(`${Number(r.secPerFrame).toFixed(1)} ${t('renderPerFrame')}`);
-    if (Number.isFinite(r.etaSec) && r.etaSec > 0) bits.push(t('renderEta', r.etaSec));
-  }
-  pace.textContent = bits.join(' · ');
-  slot.replaceChildren();
-}
-
-// Poll one card until Blender finishes (or the card leaves the page).
-function pollRenderCard(card, id) {
-  let stopped = false;
-  const tick = async () => {
-    if (stopped || !card.isConnected) return;
-    try {
-      const res = await fetch(`/api/render/${id}`, { credentials: 'same-origin', cache: 'no-store' });
-      if (res.status === 404 || res.status === 401) {
-        stopped = true;
-        return;
-      }
-      if (res.ok) {
-        const r = await res.json();
-        paintRenderCard(card, r);
-        if (r.state === 'done' || r.state === 'failed') {
-          stopped = true;
-          return;
-        }
-      }
-    } catch {
-      /* offline for a moment — try again on the next tick */
-    }
-    if (!stopped && card.isConnected) setTimeout(tick, 1000);
-  };
-  setTimeout(tick, 800);
-}
-
-function renderCard(render) {
-  const id = render && typeof render.id === 'string' ? render.id : '';
-  if (!RENDER_ID_RE.test(id)) return null;
-  const card = document.createElement('div');
-  card.className = 'render-card';
-  card.dataset.renderId = id;
-
-  const head = document.createElement('div');
-  head.className = 'render-head';
-  const badge = document.createElement('span');
-  badge.className = 'render-badge';
-  badge.textContent = `🎬 ${t('renderTitle')}`;
-  const stateEl = document.createElement('span');
-  stateEl.className = 'render-state';
-  head.append(badge, stateEl);
-
-  const title = document.createElement('strong');
-  title.className = 'render-title';
-  title.textContent = render.title || t('renderTitle');
-
-  const meta = document.createElement('div');
-  meta.className = 'render-meta';
-
-  const bar = document.createElement('div');
-  bar.className = 'render-bar';
-  bar.setAttribute('role', 'progressbar');
-  bar.setAttribute('aria-valuemin', '0');
-  bar.setAttribute('aria-valuemax', '100');
-  const fill = document.createElement('span');
-  bar.appendChild(fill);
-
-  const line = document.createElement('div');
-  line.className = 'render-line';
-  const count = document.createElement('span');
-  count.className = 'render-count';
-  const pace = document.createElement('span');
-  pace.className = 'render-pace';
-  line.append(count, pace);
-
-  const note = document.createElement('div');
-  note.className = 'render-note';
-  note.textContent = t('renderCanResume');
-
-  const slot = document.createElement('div');
-  slot.className = 'render-video-slot';
-
-  card.append(head, title, meta, bar, line, note, slot);
-  card._render = render;
-  paintRenderCard(card, render);
-  if (render.state !== 'done' && render.state !== 'failed') pollRenderCard(card, id);
-  return card;
-}
-
 /* ------------------------------ attachments ------------------------------ */
 
 const UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
@@ -1403,14 +1179,6 @@ function pushCocoa(text, toolEvents, meta = {}) {
     if (card) el.appendChild(card);
   }
 
-  // Real Blender renders started in this turn: a Render · Blender card that
-  // counts frames live while Cycles runs on the Sprite, then plays the MP4.
-  for (const ev of toolEvents || []) {
-    if (ev.name !== 'render_blender' || ev.ok === false || !ev.result || !ev.result.render) continue;
-    const card = renderCard(ev.result.render);
-    if (card) el.appendChild(card);
-  }
-
   const searchEv = (toolEvents || []).find(
     (ev) => ev.name === 'web_search' && ev.ok && ev.result && Array.isArray(ev.result.results) && ev.result.results.length
   );
@@ -1538,11 +1306,6 @@ function chipFor(ev) {
   } else if (ev.name === 'read_document') {
     label = r.ok ? t('chipReadDoc') : t('chipReadDocFail');
     fail = !r.ok;
-  } else if (ev.name === 'render_blender') {
-    // A started render gets its own card (renderCard); only failures leave a chip.
-    if (r.ok && r.render) return null;
-    label = t('chipRenderFail');
-    fail = true;
   } else if (ev.name === 'make_document') {
     if (r.ok && r.document) {
       label = r.document.kind === 'xlsx' ? t('chipDocExcel') : r.document.kind === 'docx' ? t('chipDocWord') : r.document.kind === 'pptx' ? t('chipDocPptx') : t('chipDocPdf');
