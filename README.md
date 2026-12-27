@@ -139,7 +139,7 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 
 ## Tests: what was actually run
 
-All local runs below were on 27 Dec 2026 against a throw-away data dir, a local server on `:8089` and the **scripted mock gateway** (`scripts/dev-mock-gateway.mjs`). The live-Sprite checks run against `https://cocoa-cambj.sprites.app` at release (commands in [`deploy/README.md`](deploy/README.md#checking-it-worked)); they are recorded in the release notes, not claimed here in advance.
+All local runs below were on 27 Dec 2026 against a throw-away data dir, a local server on `:8089` and the **scripted mock gateway** (`scripts/dev-mock-gateway.mjs`). The live-Sprite checks in section 4 were run against `https://cocoa-cambj.sprites.app` on 27 Dec 2026 after the Inside Out build was released (commands in [`deploy/README.md`](deploy/README.md#checking-it-worked)).
 
 **1. Unit + storage tests** (`node:test`, no network):
 
@@ -179,9 +179,18 @@ Sections 12–13 are **Inside Out**, and they inspect what the gateway actually 
 * Screenshots: [`demo/screenshot.jpg`](demo/screenshot.jpg) (inside, after Knit), [`demo/knitted.jpg`](demo/knitted.jpg) (outside, after Knit), [`demo/reminder-fired.jpg`](demo/reminder-fired.jpg) (after the pull and the bell), [`demo/mobile.jpg`](demo/mobile.jpg) (390×844, inside).
 * The 44.3 s video was recorded from the same real UI: one continuous take via `Page.startScreencast` at 12 fps, 459 frames, **no cuts** — the 20-second wait is real time and labelled in the caption — then title/outro cards and caption bands were composited with ImageMagick and encoded with ffmpeg (`-crf 21`, `+faststart`). See [demo/STORYBOARD.md](demo/STORYBOARD.md).
 
-**4. Live Sprite checks** — run against `https://cocoa-cambj.sprites.app` when this revision is released; not yet run against production (the live Sprite still serves the 26 Dec build at the time of writing).
+**4. Live Sprite checks** — `https://cocoa-cambj.sprites.app`, 27 Dec 2026, after releasing commit `d0ea273` (the `http` service was restarted: `/api/health` reports `process: "up"`, `startedAt: 2026-12-27T08:25:05.832Z`):
 
-**Not covered / known gaps:** no automated test drives a real mobile Safari/Firefox. The mock gateway scripts the model's tool calls, so the live Groq tool-calling path is exercised only by the live E2E run against the Sprite.
+```bash
+COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app
+# 96 passed, 0 failed, 7 skipped   (Cleanup: reset 5 guest session(s) created by this run)
+```
+
+* `/api/health`: `ok: true`, `gateway: "ok"`, both connectors `state: "connected"` — `llm` (Groq `gpt-oss-120b` via custom API connector) and `exa` (Exa search) — and after the run the provider summary showed **8 attempts, 8 successes, 0 failures**.
+* The 7 skipped checks are the mock-gateway payload inspections (no `MOCK_ADMIN_URL` on the Sprite); everything else ran against the real Sprite, real Groq and real Exa: free chat called `remember`, `web_search` (live Exa) and `set_reminder`; Knit through the agent loop saved the cinnamon memory and the 20-second bell; the 15 s heartbeat delivered the bell to the inbox exactly once; pulling the memory left the bell intact; a turn from the reopened tab still never mentioned the pulled fact; the owner key entered the owner session and today's (WIB) briefing was present.
+* **Bug found on the first live run and fixed (`d0ea273`):** with commit `fc9b1be`, the free-chat turn failed at the agent's final wrap-up with `HTTP 400: Tool choice is none, but model called a tool`. The wrap-up call dropped the tool list after tool results, but Groq `gpt-oss-120b` still emitted a tool call, so the whole turn returned `provider_down`. `lib/agent.mjs` now keeps the tools list on the wrap-up call, does not re-run an identical repeated tool call within a turn, leaves a pure-repeat loop, and treats a wrap-up provider error as a fallback message instead of failing a turn whose tools already succeeded. `scripts/dev-mock-gateway.mjs` now mimics that Groq 400 after tool results, and a new unit test covers the loop/wrap-up provider.
+
+**Not covered / known gaps:** no automated test drives a real mobile Safari/Firefox. The mock gateway scripts the model's tool calls, so the live Groq tool-calling path is exercised by the live E2E run against the Sprite (96 passed on 27 Dec 2026); gateway payload inspection remains local-only.
 
 > Note: `scripts/e2e.mjs` creates guest sessions and reminders (and, with the key, enters the owner session) — run it against production only intentionally; every guest session it makes is reset in `finally`.
 
