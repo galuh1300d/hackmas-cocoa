@@ -8,6 +8,8 @@
 #   - cocoa-coarena : custom API connector → Coarena (primary LLM + documents)
 #   - cocoa-llm     : custom API connector → Groq OpenAI-compatible endpoint (fallback)
 #   - cocoa-exa     : API-key connector → Exa search
+#   - deepgram      : OAuth connector → Deepgram voice (Nova-3 listen, Aura-2 speak)
+#   - pinecone      : API-key connector → Pinecone semantic memory (embeddings + index)
 set -euo pipefail
 
 SPRITE="${SPRITE:-cocoa}"
@@ -134,12 +136,28 @@ def pick_exa():
         if c.get("provider") == "exa" and (c.get("access_policy") or {}).get("name_prefix") == "cocoa":
             return {"id": c.get("id"), "provider": "exa", "label": "Exa"}
     return {}
-out = {"llm": pick_custom("cocoa-llm"), "coarena": pick_custom("cocoa-coarena"), "exa": pick_exa()}
+def pick_provider(provider, label):
+    # Deepgram and Pinecone are connected once through the browser OAuth /
+    # API-key flow of the Sprites console (keys live in Fly, scoped to cocoa).
+    for c in conns:
+        if c.get("provider") == provider and (c.get("access_policy") or {}).get("name_prefix") == "cocoa":
+            return {"id": c.get("id"), "provider": provider, "label": label}
+    return {}
+out = {
+    "llm": pick_custom("cocoa-llm"),
+    "coarena": pick_custom("cocoa-coarena"),
+    "exa": pick_exa(),
+    "deepgram": pick_provider("deepgram", "Deepgram voice"),
+    "pinecone": pick_provider("pinecone", "Pinecone memory"),
+}
 json.dump(out, open(sys.argv[2], "w"), indent=2)
 print(json.dumps(out, indent=2))
 missing = [k for k, v in out.items() if not v.get("id")]
 if missing:
     print("!! could not find connector ids for: " + ", ".join(missing) + " — inspect deploy/.state/connections.json", file=sys.stderr)
+    for name in missing:
+        if name in ("deepgram", "pinecone"):
+            print("   connect " + name + " once in the Sprites console (scope it to the cocoa sprite), then re-run this script", file=sys.stderr)
     sys.exit(1)
 PY
 

@@ -28,6 +28,8 @@ python3 - "$STATE/connectors.json" "$STATE/config.json" <<'PY'
 import json, os, secrets, sys
 conns = json.load(open(sys.argv[1]))
 llm, coarena, exa = conns["llm"], conns["coarena"], conns["exa"]
+deepgram = conns.get("deepgram") or {}
+pinecone = conns.get("pinecone") or {}
 prev = {}
 try:
     prev = json.load(open(sys.argv[2]))
@@ -44,6 +46,8 @@ cfg = {
         "llm": {"id": llm["id"], "provider": llm.get("provider") or "custom_api", "label": "Groq gpt-oss-120b"},
         "exa": {"id": exa["id"], "provider": exa.get("provider") or "exa", "label": "Exa search"},
     },
+    "voice": {"speakModel": os.environ.get("COCOA_SPEAK_MODEL", "aura-2-thalia-en")},
+    "pinecone": {"index": os.environ.get("COCOA_PINECONE_INDEX", "cocoa-memory"), "model": "multilingual-e5-large", "topK": 4},
     # Primary: Coarena (free tier: 10 rpm, small daily budget) — used for chat
     # and document writing. Fallback: Groq gpt-oss-120b when Coarena is rate
     # limited or down. Keys stay in Fly; only connector ids live here.
@@ -52,6 +56,10 @@ cfg = {
         {"name": "Groq gpt-oss-120b", "connector": "llm", "model": "openai/gpt-oss-120b", "reasoning": "low"},
     ],
 }
+if deepgram.get("id"):
+    cfg["connectors"]["deepgram"] = {"id": deepgram["id"], "provider": "deepgram", "label": "Deepgram voice"}
+if pinecone.get("id"):
+    cfg["connectors"]["pinecone"] = {"id": pinecone["id"], "provider": "pinecone", "label": "Pinecone memory"}
 if isinstance(prev.get("limits"), dict):
     cfg["limits"] = prev["limits"]
 # Keep the owner key/limits but always refresh connector ids from connectors.json.
