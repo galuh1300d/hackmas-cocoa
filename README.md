@@ -4,6 +4,8 @@
 
 **She writes real files too.** Ask for a letter, a report or a spreadsheet and Cocoa builds a genuine **Word (.docx)**, **Excel (.xlsx)** or **PDF (.pdf)** file on her Sprite — then hands you a Documents card to download it. No npm packages: the file builders live in [`lib/docs.mjs`](lib/docs.mjs).
 
+**And she reads yours.** Attach **your own** Word, Excel, PDF, Markdown, CSV, JSON or plain-text file (the paperclip next to the composer, up to 4 MB) and Cocoa extracts its text on the Sprite, reads it — inlined into that turn, paged with `read_document` when it is long — and can summarise it, rewrite it or turn it into a brand-new document. No npm packages here either: the extractor lives in [`lib/extract.mjs`](lib/extract.mjs).
+
 **Hack-mas 2026 entry for Fly.io** · built 26 December 2026 · revised 27 December 2026
 **Live demo:** https://cocoa-cambj.sprites.app
 **Code:** https://github.com/galuh1300d/hackmas-cocoa
@@ -25,7 +27,8 @@
 6. Wait for the bell. When the countdown reaches zero the page does not fake delivery: it waits for the Sprite's own heartbeat. Once the reminder is in this session's inbox the bell swings, **marshmallows** appear and the toast shows both times: *scheduled 14:48:14 · arrived 14:48:18*.
 7. Close the tab and come back (or reload): sweater, patches, the empty care label and the delivered inbox entry are restored from disk. Press **↻ Back to chat** to return outside.
 8. **Click any patch** on the outside for short evidence — when a memory was saved, when the reminder is due, when it arrived, the source domain of a search — never raw payloads. **Start over** wipes only your session, including the pulled-thread marker.
-9. **Ask for a document** — *“Make a Word document with a short cover letter for a barista job”*, *“Make an Excel spreadsheet for weekly groceries”*, *“Create a PDF with a hot cocoa recipe”*. Cocoa calls `make_document`; the file is generated on the Sprite, appears as a download card in the chat and in the **Documents from Cocoa** panel above the composer, survives a reload, and can be downloaded only from your own session. **Start over** deletes your documents.
+9. **Ask for a document** — *“Make a Word document with a short cover letter for a barista job”*, *“Make an Excel spreadsheet for weekly groceries”*, *“Create a PDF with a hot cocoa recipe”*. Cocoa calls `make_document`; the file is generated on the Sprite, appears as a download card in the chat and in the **Documents in this conversation** panel above the composer, survives a reload, and can be downloaded only from your own session. **Start over** deletes your documents.
+10. **Attach your own file** — press the **📎 paperclip** next to the composer and pick a `.docx`, `.xlsx`, `.pdf`, `.md`, `.txt`, `.csv` or `.json` file (up to 4 MB, 3 per message). A pending chip shows its name, kind and size (press **✕** to discard it before sending). Type *“Summarise the attached document as a PDF”* or *“Rewrite this into a Word file”* — or send the file alone and Cocoa asks what to do with it. She reads the extracted text (`read_document`), answers about it, and any new file she makes lands next to your upload in the Documents panel, where your upload is marked **attached by you**. **Start over** deletes uploads too.
 
 Prefer free chat? Type anything — “Remember my sister's birthday is 3 March”, “What's a good name for a cat?”, “Search for tonight's football schedule” — in English or Indonesian. Ask **“Forget my locker code”** and the `forget` tool pulls the same memory row the care label would.
 
@@ -53,7 +56,7 @@ Prefer free chat? Type anything — “Remember my sister's birthday is 3 March�
 
 If a provider call fails, Cocoa shows a generic error with **Try again** and a link to the recording — it does not retry side effects that already succeeded (a reminder is never doubly scheduled) and it does not fake streaming, tool success, wake-ups or push notifications.
 
-## Documents: real Word, Excel and PDF files from her Sprite
+## Documents: real Word, Excel and PDF files from her Sprite — and your own files, read on the Sprite
 
 Ask in plain language — *“make a Word CV”*, *“buatkan file Excel daftar belanja”*, *“PDF resep cokelat”* — and the model calls `make_document(kind, title, content | columns + rows)`. The file is built **on the Sprite** by `lib/docs.mjs` (zero npm dependencies) and stored in SQLite:
 
@@ -65,15 +68,31 @@ Ask in plain language — *“make a Word CV”*, *“buatkan file Excel daftar 
 
 * **Where the bytes live:** the `documents` table in `cocoa.db` (`sid`, `id`, `kind`, `title`, `name`, `mime`, `size`, `bytes`). Nothing is written to a shared folder and nothing is uploaded anywhere.
 * **Yours only:** `/api/state` lists **only this session's** documents (metadata + `downloadUrl`); `GET /api/documents/<id>` returns the bytes only when the request carries the owning session cookie — another guest, no cookie, an unknown id or a path-traversal attempt gets `404`. Responses carry the real content type, `Content-Disposition: attachment; filename="…"`, `cache-control: private, no-store` and `X-Content-Type-Options: nosniff`; `HEAD` returns headers only.
-* **In the UI:** a completed `make_document` call shows a download card right in the chat bubble and in the **Documents from Cocoa / Dokumen dari Cocoa** panel above the composer, newest first. Reload restores it from `/api/state`. **Start over** deletes your documents.
+* **In the UI:** a completed `make_document` call shows a download card right in the chat bubble and in the **Documents in this conversation / Dokumen di percakapan ini** panel above the composer, newest first. Reload restores it from `/api/state`. **Start over** deletes your documents.
 * **Limits** (`lib/config.mjs → limits.tools`, `lib/store.mjs`, `lib/docs.mjs → LIMITS`): at most 20 documents/day per session and 80/day across all sessions; the newest 24 documents per session are kept, within 12 MB of stored bytes per session; one document is capped at 12 MB, 20 000 characters of text, 1000 × 40 spreadsheet cells and 80 PDF pages. Input is sanitised (XML-escaped, control characters stripped, cell text never written as a formula); errors come back to the model as a short message (`bad_format`, `content_required`, `rows_required`, `document_too_large`, …), never a stack trace.
+
+### Your own files: upload → text on the Sprite → read_document → new document
+
+| You attach | How Cocoa reads it (zero npm dependencies, all in [`lib/extract.mjs`](lib/extract.mjs)) |
+| --- | --- |
+| `.docx` (Word) | Own ZIP reader (`zlib.inflateRawSync`, size-capped against zip bombs) → `word/document.xml` → paragraphs, `## ` for heading styles, `- ` for list items, tables as tab-separated rows |
+| `.xlsx` (Excel) | Own ZIP + `xl/sharedStrings.xml`, `xl/workbook.xml`, `xl/worksheets/sheetN.xml` → sheet name, columns and rows as text (`Sheet: Anggaran` + TSV), up to 600 rows × 40 columns |
+| `.pdf` | Own parser: `FlateDecode` content streams, `Tj`/`TJ`/`'`/`"` text operators, `Td`/`TD`/`T*` line breaks, form XObjects one level deep; pages joined with form feeds |
+| `.md`, `.txt`, `.csv`, `.json` | Read as UTF-8 after checking they are not binary, a disguised PDF or a zip; CSV/JSON are kept verbatim so the model sees the structure |
+
+* **What is refused, with a clear code:** legacy `.doc`/`.xls`/`.ppt`, slides, images, executables and anything not on the list → `400 upload_bad_type`; a file whose bytes do not match its extension (a zip renamed `.txt`, a non-PDF named `.pdf`) → `400 upload_bad_type`; an empty file → `400 upload_empty`; over 4 MB → `413 upload_too_large`; a PDF with no extractable text (a scan) → `400 upload_no_text`; a missing name → `400 upload_name`. Every message is shown in the visitor's language (EN / ID).
+* **API:** `POST /api/uploads` with the raw file bytes as the body, `Content-Type: application/octet-stream` and the file name URL-encoded in the `X-Filename` header → `201 { upload: { id, name, kind, mime, size, title, source: "uploaded", chars, truncated, downloadUrl } }`. The extracted text is capped at 60 000 characters (the response says `truncated: true`); the original bytes are stored untouched. `POST /api/chat` takes `uploadIds: [id, …]` (at most 3, only this session's own uploads); with a file attached the text may be empty. `DELETE /api/documents/<id>` discards an **unsent** upload (the ✕ on a pending chip) — files Cocoa made cannot be deleted this way.
+* **How the model reads it:** the attached upload's text is inlined into that user message (up to 8 000 characters per document, 14 000 per turn, with a note saying where to continue) and the `read_document` tool pages through the rest (`document_id`, `offset`, `limit` up to 8 000) or re-reads any upload or generated document later in the session. The public `toolEvents` in the chat response carry only the document metadata (`document_id`, chars, `next_offset`) — **never the document text**; the model's answer is the proof it read it.
+* **Privacy is the same as generated files:** rows live in the same `documents` table with `source = 'uploaded'` and a `sid`; `/api/state` lists only your own uploads (metadata + `chars`, no text or bytes); `GET /api/documents/<id>` downloads the original file (same bytes, same MIME type, `Content-Disposition: attachment; filename="<name>"`, `no-store`, `nosniff`, `HEAD` supported) only for the owning session, `404` for everyone else; a file name like `../../etc/passwd.txt` is stored under the flat name `passwd.txt`. Guest expiry and **Start over** delete uploads and their links.
+* **Limits:** 15 uploads/day per session and 60/day across all sessions (`lib/config.mjs → limits.uploads`), 4 MB per file, 3 files per message; uploads count against the same per-session document cap (24 documents, 12 MB) as generated files, so on a busy session the newest 24 documents — uploads and generated alike — are kept.
+* **UI:** paperclip button → native file picker with `accept` for the seven extensions; a pending chip per file with kind icon, name, kind and size and a ✕ that removes it (and discards the unsent upload on the server); the sent user bubble keeps a copy of the chip; Cocoa's bubble shows a `document read` chip when `read_document` ran; uploaded cards in the Documents panel say **attached by you / dilampirkan olehmu** and offer **Open** (the original file) instead of Download.
 
 ## What makes Cocoa a Hack-mas agent
 
 | Hack-mas requirement | How Cocoa does it |
 | --- | --- |
-| Personal agent **running on a Sprite** | Zero-dependency Node server, agent loop, SQLite store, reminders, documents, inside-out UI and morning ritual all run on one Fly.io Sprite. Nothing runs on the visitor's machine. |
-| **Uses at least one Sprites connector** | Three, all reachable only through the Sprites gateway: **`cocoa-coarena`** (custom API connector → Coarena `deepseek-v4-1-flash-1017`, the **primary LLM** for chat and document writing), **`cocoa-llm`** (custom API connector → Groq `openai/gpt-oss-120b`, automatic fallback when Coarena is rate-limited or down) and **`cocoa-exa`** (official connector → `web_search`, `read_page`). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **model and search API keys stay in Fly, off the Sprite**. |
+| Personal agent **running on a Sprite** | Zero-dependency Node server, agent loop, SQLite store, reminders, documents (Word/Excel/PDF written on the Sprite; your own DOCX/XLSX/PDF/text files read on the Sprite), inside-out UI and morning ritual all run on one Fly.io Sprite. Nothing runs on the visitor's machine. |
+| **Uses at least one Sprites connector** | Three, all reachable only through the Sprites gateway: **`cocoa-coarena`** (custom API connector → Coarena `deepseek-v4-1-flash-1017`, the **primary LLM** for chat and document writing/reading), **`cocoa-llm`** (custom API connector → Groq `openai/gpt-oss-120b`, automatic fallback when Coarena is rate-limited or down) and **`cocoa-exa`** (official connector → `web_search`, `read_page`). The Sprite only knows connector ids and `http://sprite.internal/v1/gateway/...`; **model and search API keys stay in Fly, off the Sprite**. |
 | Built during Hack-mas | Built 26 December 2026; revised 27 December 2026 into **Cocoa — Inside Out** (same submitted entry, same live URL). |
 | Share + submit | See [Hack-mas submission](#hack-mas-submission). |
 
@@ -89,8 +108,9 @@ Ask in plain language — *“make a Word CV”*, *“buatkan file Excel daftar 
                  │            ├─ lib/limits.mjs   per-session + global quotas               │
                  │            ├─ lib/agent.mjs    prompt built from THIS session's rows    │
                  │            ├─ lib/tools.mjs    remember / forget / reminder / search /  │
-                 │            │                   make_document                              │
+                 │            │                   make_document / read_document            │
                  │            ├─ lib/docs.mjs     zero-dependency DOCX / XLSX / PDF writer   │
+                 │            ├─ lib/extract.mjs  zero-dependency DOCX / XLSX / PDF / text reader│
                  │            ├─ lib/demo.mjs     one-click demo: finish only what is missing
                  │            ├─ lib/context.mjs  chat transcript version = facts + reset  │
                  │            ├─ lib/store.mjs    SQLite (node:sqlite): memory, reminders,  │
@@ -112,7 +132,7 @@ Ask in plain language — *“make a Word CV”*, *“buatkan file Excel daftar 
 
 | Connector | Type | What it forwards |
 | --- | --- | --- |
-| `coarena` (`cocoa-coarena`) | Custom API connector | `POST /chat/completions` to **Coarena** (`https://coarena.ai/api/v1`, model `deepseek-v4-1-flash-1017`) — primary LLM for chat, tools and document writing. The `Authorization: Bearer …` header is added by the gateway inside Fly. |
+| `coarena` (`cocoa-coarena`) | Custom API connector | `POST /chat/completions` to **Coarena** (`https://coarena.ai/api/v1`, model `deepseek-v4-1-flash-1017`) — primary LLM for chat, tools, document writing and reading attachments. The `Authorization: Bearer …` header is added by the gateway inside Fly. |
 | `llm` (`cocoa-llm`) | Custom API connector | `POST /chat/completions` to Groq (`openai/gpt-oss-120b`) — automatic fallback, tried when Coarena returns an error or times out. |
 | `exa` (`cocoa-exa`) | Official API-key connector | `POST /search`, `POST /contents` to Exa. |
 
@@ -138,7 +158,7 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 
 **Why Coarena?** The free Coarena account lists 8 tool-capable models; a live probe through `POST /chat/completions` with a `tools` array found **`deepseek-v4-1-flash-1017`** (and `gpt-6-luna`) returning real `tool_calls`, so `deepseek-v4-1-flash-1017` is the primary model. Because the free tier is small (10 requests/min, a small daily budget), Groq `gpt-oss-120b` stays configured as the second provider in the same ordered list: if Coarena answers with an error the turn is retried on Groq, and `/api/health` shows both providers' attempt counters.
 
-**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history and any document title/body/table the model writes go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Session ids, cookies, other visitors' data and the owner's briefing are never sent.
+**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history, any document title/body/table the model writes, and the extracted text of a file you attach to a turn (plus any further pages the model reads with `read_document`) go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Session ids, cookies, other visitors' data and the owner's briefing are never sent. Uploaded files are never sent anywhere except as extracted text on a turn where they are attached or read.
 
 ---
 
@@ -147,12 +167,12 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 * **One visitor, one session.** On first request the server creates a random guest session (`g_<uuid>`) and sets it in an **HttpOnly, SameSite=Lax** cookie (also `Secure` on the public Sprite URL). Every read and write — state, chat, tools, inbox, pull (DELETE), reset — is scoped by that session id; the model never chooses the session id.
 * **Owner data is private.** The owner (the person who deployed Cocoa) enters once via `/?owner=<ownerKey>` (or `POST /api/owner`), which sets the owner cookie for 30 days. The 07:00 WIB briefing and the data imported from the pre-revision JSON files belong to the owner session only. Guests never see them. The owner row starts in Indonesian (the owner's language, matching the imported history) and has the same EN / ID toggle.
 * **Pulling a thread stays inside your session.** `DELETE /api/memory/<id>` only matches rows where `sid` is your session; another visitor's memory with the same id is untouched.
-* **Documents stay inside your session too.** Each document row carries `sid`; `/api/state` lists only your own files and `GET /api/documents/<id>` returns `404` for anyone else's id, a missing cookie or an unknown id. Guest data expiry and **Start over** delete the session's documents with it.
+* **Documents stay inside your session too.** Each document row carries `sid`; `/api/state` lists only your own files (generated and uploaded) and `GET /api/documents/<id>` returns `404` for anyone else's id, a missing cookie or an unknown id. Guest data expiry and **Start over** delete the session's documents with it. Uploaded files are parsed on the Sprite only; the extracted text is sent to the model provider only when you attach that file to a chat turn.
 * **Sample briefing is synthetic.** The briefing card shown to guests is clearly labelled “Sample morning briefing … not generated from your data”.
 * **Guest data expires** after 24 hours of inactivity; at most 500 guest sessions are kept (oldest idle pruned first). **Start over** wipes only the current session.
 * **Limits enforced in the server process** (`lib/limits.mjs`, defaults in `lib/config.mjs` → overridable in `data/config.json → limits`):
   * chat: 1 in-flight turn per session, 3 globally; 1.5 s cooldown per session; 8 turns / 10 min per session; 40 / day per session; 120 / hour and 400 / day across all sessions;
-  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally; `make_document` 20 / day per session and 80 / day globally (plus the storage caps above);
+  * paid tools: Exa search 12 / day per session and 150 / day globally; `read_page` 12 / day per session and 60 / day globally; `make_document` 20 / day per session and 80 / day globally; uploads 15 / day per session and 60 / day globally, 4 MB per file (plus the storage caps above);
   * message size 2000 chars; request bodies capped (64 KB chat, 4 KB control calls).
   * When a cap is hit the visitor gets a friendly message in their language (`429` + `Retry-After` where applicable) — never a stack trace.
 * **No LLM runs for guests on a schedule.** The morning automation only writes the owner's briefing.
@@ -175,17 +195,17 @@ All local runs below were on 27 Dec 2026 against a throw-away data dir, a local 
 
 ```bash
 node --no-warnings --test scripts/test.mjs
-# tests 40 · pass 40 · fail 0
+# tests 50 · pass 50 · fail 0
 ```
 
-Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session; and for **documents + providers**: the ordered provider list is tried in config order — a Coarena HTTP 429 fails over to Groq with the same messages and tools, both providers' attempt/failure counts show up in the health summary, and when both are down the error is `provider_down` naming both providers; real DOCX / XLSX / PDF bytes (ZIP local headers + XML parts, `%PDF-1.4` + xref + `%%EOF`), light-Markdown parsing, spreadsheet cell typing (numbers vs text vs booleans), XML-escaping of hostile text, filename sanitising, size/format validation errors, `make_document` through the tool dispatcher storing a row, per-session document isolation, the newest-24 retention and byte cap, document deletion on reset, and the document quota counter.
+Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date and briefing-today check, demo-message matching, session creation/resume/expiry/pruning, owner key timing-safe check, memory dedupe/cap, reminder validation, fire-exactly-once per session, stale reminder not fired late, **two child processes firing concurrently → one inbox entry**, persistence across DB reopen, **provider failure → `provider_down`, zero disk side effects**, a looping model does not re-run a repeated tool call, keeps the tool list on the wrap-up call (Groq `gpt-oss-120b` answers `Tool choice is none, but model called a tool` otherwise) and a failed wrap-up does not fail a turn whose tools already succeeded, search stitch dedupe, per-session reset isolation, chat concurrency/cooldown/window/day caps, tool quotas, tool validation errors in the visitor's language, legacy JSON import once into the owner only, corrupt legacy JSON left alone; for Inside Out: the same demo tool twice → one bell + one memory even before the final model reply, unpicking one fact while another fact and the reminder survive a reopen, provider failure after the first tool → retry finishes only the reminder, reversed tool order and a single missing tool converge, a pulled demo memory is never re-knitted and reset clears the loose thread, `contextVersion` follows memory and reset per session; and for **documents + providers**: the ordered provider list is tried in config order — a Coarena HTTP 429 fails over to Groq with the same messages and tools, both providers' attempt/failure counts show up in the health summary, and when both are down the error is `provider_down` naming both providers; real DOCX / XLSX / PDF bytes (ZIP local headers + XML parts, `%PDF-1.4` + xref + `%%EOF`), light-Markdown parsing, spreadsheet cell typing (numbers vs text vs booleans), XML-escaping of hostile text, filename sanitising, size/format validation errors, `make_document` through the tool dispatcher storing a row, per-session document isolation, the newest-24 retention and byte cap, document deletion on reset, and the document quota counter; and for **uploads**: real DOCX / XLSX / PDF bytes written by `lib/docs.mjs` are parsed back by `lib/extract.mjs` (headings, bullets, tables; sheet name + numeric cells; PDF lines), Markdown / CSV / JSON / plain text, refused files (legacy `.doc`, `.exe`, a zip renamed `.txt`, a non-PDF named `.pdf`, a scanned PDF with no text), file-name sanitising (`../../etc/passwd.txt` → `passwd.txt`), upload size/type/empty errors, storing an upload with `source: 'uploaded'` and extracted text, per-session isolation, `read_document` through the tool dispatcher (offset/limit paging, `next_offset`, end-of-document, another session's id refused), and the upload text inlined into the user message by `attachmentContext`.
 
 **2. API end-to-end tests** (`scripts/e2e.mjs` — HTTP against a running server, fresh random guest sessions per run, cleaned up in `finally`):
 
 ```bash
 # local server + script-mode mock gateway + today's briefing + owner key
 COCOA_OWNER_KEY=… MOCK_ADMIN_URL=http://127.0.0.1:9999 node scripts/e2e.mjs http://127.0.0.1:8089
-# 151 passed, 0 failed, 0 skipped   (Cleanup: reset 7 guest session(s) created by this run)
+# 224 passed, 0 failed, 1 skipped   (Cleanup: reset 9 guest session(s) created by this run)
 ```
 
 What the first 11 sections prove: `/api/health` reports the process up and **every configured connector connected**; the UI is served; a fresh guest gets an **English** session with an isolated `cocoa_sid=g_…` cookie and an empty sweater; direct-write validation; **two guests never see each other**; one real chat turn calls `remember`, `web_search` (Exa) and `set_reminder`; a second concurrent turn in the same session is rejected with a friendly 429; the reminder is matched **by the id created in this run** and appears in the inbox **exactly once, not before its due time**; inbox ack; the guest sees no owner briefing; with `COCOA_OWNER_KEY`, `POST /api/owner` enters the owner session and today's (WIB) briefing is present; reset wipes only that session.
@@ -209,12 +229,25 @@ Section 14 is **documents** (runs in every mode, mock or live):
 * the same URL from another guest, without a cookie, with an unknown id, with path traversal (`../`) or with malformed percent-encoding → `404` (never `500`);
 * reset deletes that guest's documents and the old download link stops working, without touching the other guest.
 
+Section 15 is **uploads** (runs in every mode, mock or live; 76 checks):
+
+* refusals never store a file and come back with a code: no name → `upload_name`, empty → `upload_empty`, `.doc`/`.exe`/non-PDF `.pdf`/zip-as-`.txt` → `upload_bad_type`, a text-less PDF → `upload_no_text`, 4 MB + 1 byte → `413 upload_too_large`; after all of them the documents list is still empty;
+* a real Word (`Notulen Rapat.docx`), Excel (`Anggaran Mingguan.xlsx`), PDF (`Resep Cokelat Hangat.pdf`), Markdown and CSV file are uploaded → `201` with kind, name kept, derived title, size, `source: "uploaded"`, `chars > 0`; the owner downloads each original byte-identically with the right MIME type, `attachment; filename="…"`, `no-store`, `nosniff`, and `HEAD` returns the size with an empty body; another guest gets `404` for each;
+* `/api/state` lists exactly the uploads, newest first, with `chars` and no text/bytes/path; the other guest's state lists zero;
+* `../../etc/passwd.txt` is stored under a flat name (`passwd.txt`), downloads as an attachment only for its owner;
+* a chat turn with `uploadIds: [notulen.id]` returns the attachment echo, the model calls `read_document` (public event: document id, total chars, `next_offset: null`, **no `text` field**), the answer quotes the document's content, and `make_document` produces a brand-new PDF summary whose download starts with `%PDF-`; the uploads are still listed beside the new summary;
+* with the mock gateway, the payload inspection proves the attached document text was inlined into the user message, the `read_document` tool result carried the text back, and `read_document` was offered as a tool on that turn;
+* another guest attaching somebody else's upload id gets `400 empty`, and still cannot download the upload (`404`);
+* the ✕ on a pending chip: `DELETE /api/documents/<id>` discards an unsent upload (`200`, gone from state, link `404`), another guest's delete gets `404` and the file stays; an unknown id → `404`;
+* reset wipes the guest's uploads and the old download link → `404`, without touching the other guest.
+
 **3. Real browser checks** (headless Chromium over CDP, against the local server + mock gateway — not against production):
 
 * Desktop 1280×900 and mobile 390×844: clicked **Knit my first reminder**, saw the countdown; turned the sweater inside out with **↻ Turn inside out**, cancelled a drag (nothing removed), dragged the pink ball to the arrow → **“One thread gone. Bell intact.”**, the concept line **“Forgot the cinnamon. Kept the promise.”**, `00 MEMORY · 1 PENDING`, the empty care label, the marshmallow/bell state after a real wait, **and reloaded to see the sweater restored without the memory and the delivered inbox entry**; opened the star patch evidence; pulled a personal (non-demo) memory via **Pull to forget** with the confirm dialog; switched EN → ID.
 * Mobile: touch-dragged the spool, used the button pull, checked no horizontal overflow (`scrollWidth === innerWidth`) and translated labels.
 * **57 checks passed, 0 failed; browser console: 0 errors / 0 exceptions** on both viewports.
 * **Documents UI (17 checks, 0 failed, 0 console errors):** desktop 1280×900 and mobile 390×844 — a fresh guest sees the documents panel hidden; after a chat turn a download card appears in the chat bubble and in the **Documents from Cocoa** panel with title, kind, filename, size and a Download call-to-action; fetching the card's link returns the real docx/xlsx bytes; a second document lists newest first; a **reload** restores the same cards from `/api/state`; **Start over** hides the panel and clears the cards; on mobile the card fits the viewport with no horizontal overflow (`scrollWidth === innerWidth`); switching to Indonesian re-renders the panel as **Dokumen dari Cocoa** with translated kind and **Unduh**.
+* **Uploads UI (24 checks, 0 failed, 0 console errors):** desktop 1280×900 and mobile 390×844, real file input through CDP — the paperclip button has an accessible label and the file picker accepts Word, Excel, PDF, text, CSV and JSON; picking a `.docx` shows a pending chip with name, kind and size and a ✕ labelled for screen readers; sending it keeps a copy of the chip in the user bubble and clears the pending row; Cocoa's reply quotes the attached file, shows a `📖 document read` chip, and the new PDF card appears in the bubble while the upload sits in the Documents panel marked **attached by you** with an **Open** link that returns the original `.docx` bytes; a `.txt` is accepted too; the ✕ removes a pending file before it is sent (and the server discards it); an `.exe` is refused with a readable error and nothing pending; reload restores both documents; Indonesian shows translated labels; mobile: attach button visible, no horizontal overflow with a pending chip and after sending, sending with only an attached file fills the default prompt and the model reads it.
 * Screenshots: [`demo/screenshot.jpg`](demo/screenshot.jpg) (inside, after Knit), [`demo/knitted.jpg`](demo/knitted.jpg) (outside, after Knit), [`demo/reminder-fired.jpg`](demo/reminder-fired.jpg) (after the pull and the bell), [`demo/mobile.jpg`](demo/mobile.jpg) (390×844, inside).
 * The 44.3 s video was recorded from the same real UI: one continuous take via `Page.startScreencast` at 12 fps, 459 frames, **no cuts** — the 20-second wait is real time and labelled in the caption — then title/outro cards and caption bands were composited with ImageMagick and encoded with ffmpeg (`-crf 21`, `+faststart`). See [demo/STORYBOARD.md](demo/STORYBOARD.md).
 
@@ -289,28 +322,29 @@ lib/config.mjs                env + data/config.json loader, default limits
 lib/i18n.mjs                  English + Indonesian strings, WIB date/time formatting, demo prompts
 lib/db.mjs                    node:sqlite schema, WAL, one-time legacy JSON import
 lib/store.mjs                 sessions/memory/reminders/inbox/stitches/briefings/documents; atomic fireDue(); pull
-lib/docs.mjs                  zero-dependency DOCX / XLSX / PDF file builders + input sanitiser
+lib/docs.mjs                  zero-dep DOCX / XLSX / PDF file builders + input sanitiser
+lib/extract.mjs               zero-dep DOCX / XLSX / PDF / txt / md / csv / json text extractor for uploads
 lib/demo.mjs                  one-click demo: complete only the missing piece, never re-knit a pull
 lib/context.mjs               chat context version (facts + reset generation)
 lib/sessions.mjs              guest cookie sessions + owner key
 lib/limits.mjs                per-session + global quotas, chat concurrency/cooldown
 lib/status.mjs                last provider call outcome for /api/health
 lib/agent.mjs                 system prompt from this session's rows, tool loop, morning briefing
-lib/tools.mjs                 tool schemas + dispatcher (remember, forget, reminder, Exa, make_document)
+lib/tools.mjs                 tool schemas + dispatcher (remember, forget, reminder, Exa, make_document, read_document)
 lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq)
 lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
-scripts/test.mjs              40 unit/storage tests (node:test)
+scripts/test.mjs              50 unit/storage tests (node:test)
 scripts/e2e.mjs               end-to-end API checks against a running server (151 checks with mock payload inspection)
-public/                       the living-sweater UI + documents panel: index.html, style.css, app.js, inside-out.js
+public/                       the living-sweater UI + documents panel + paperclip uploads: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)
 deploy/README.md              deploy notes, upgrade from v1, rollback
 demo/                         44.3 s demo video (one take), screenshots, storyboard
 ```
 
-**HTTP API:** `GET /api/health` (process, gateway, connector, provider-call status) · `GET /api/state` (this session's sweater, care label counts, demo state, context version, documents) · `POST /api/chat` · `POST /api/lang` · `POST /api/memory` · `DELETE /api/memory/<id>` (pull a thread) · `POST /api/reminders` · `DELETE /api/reminders/<id>` · `POST /api/inbox/ack` · `GET /api/documents/<id>` (owner session only; `HEAD` supported) · `POST /api/reset` · `POST /api/owner` · `GET /media/<file>`.
+**HTTP API:** `GET /api/health` (process, gateway, connector, provider-call status) · `GET /api/state` (this session's sweater, care label counts, demo state, context version, documents including uploads) · `POST /api/chat` (takes `uploadIds` for attached uploads) · `POST /api/uploads` (attach your own file; raw bytes, name in `X-Filename`) · `POST /api/lang` · `POST /api/memory` · `DELETE /api/memory/<id>` (pull a thread) · `POST /api/reminders` · `DELETE /api/reminders/<id>` · `POST /api/inbox/ack` · `GET /api/documents/<id>` (owner session only; `HEAD` supported; generated and uploaded files) · `DELETE /api/documents/<id>` (discard an unsent upload) · `POST /api/reset` · `POST /api/owner` · `GET /media/<file>`.
 
 ## Deploying to a Sprite
 

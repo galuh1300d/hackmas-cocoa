@@ -14,6 +14,7 @@ import { demoKindForText, DEMO, sampleBriefing, msg, formatWhen, isBriefingForTo
 import * as store from './lib/store.mjs';
 import { advanceDemoKnit } from './lib/demo.mjs';
 import { chatContextVersion } from './lib/context.mjs';
+import { classifyUpload, extractDocument, MAX_UPLOAD_BYTES } from './lib/extract.mjs';
 import {
   parseCookies,
   sessionCookie,
@@ -88,6 +89,35 @@ function readBody(req, limit = 64_000) {
       }
     });
     req.on('error', reject);
+  });
+}
+
+function readRawBody(req, limit = MAX_UPLOAD_BYTES) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let done = false;
+    const chunks = [];
+    const stop = (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    };
+    req.on('data', (c) => {
+      if (done) return;
+      size += c.length;
+      if (size > limit) {
+        stop(Object.assign(new Error('request body too large'), { status: 413, code: 'too_large' }));
+        req.resume(); // drain the rest so the 413 response can be delivered
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => stop(err));
   });
 }
 
@@ -226,6 +256,16 @@ function publicToolEvents(events) {
         error: r.error,
         code: r.code,
       };
+    else if (e.name === 'read_document')
+      safe.result = {
+        ok: r.ok,
+        document: r.document ? pick(r.document, ['id', 'name', 'kind', 'source', 'chars']) : null,
+        offset: r.offset,
+        next_offset: r.next_offset,
+        total_chars: r.total_chars,
+        error: r.error,
+        code: r.code,
+      };
     else if (e.name === 'list_reminders') safe.result = { ok: r.ok, count: (r.reminders || []).length };
     else if (e.name === 'forget') safe.result = { ok: r.ok, removed: r.removed };
     else safe.result = { ok: r.ok, error: r.error };
@@ -353,10 +393,21 @@ async function route(req, res) {
         return json(res, err.status || 400, { error: msg(err.code === 'too_large' ? 'bodyTooLarge' : 'badJson', s.lang), code: err.code });
       }
       const text = String(body.text || '').trim();
-      if (!text) return json(res, 400, { error: msg('emptyMessage', s.lang), code: 'empty' });
+      // Documents the user attached to this turn (ids from /api/uploads). Only
+      // uploads owned by this session are accepted; never trust a path or text.
+      const uploadIds = Array.isArray(body.uploadIds)
+        ? body.uploadIds.filter((x) => typeof x === 'string' && /^[a-z0-9_]+$/i.test(x)).slice(0, 3)
+        : [];
+      const attachments = [];
+      for (const id of uploadIds) {
+        const d = store.getDocument(s.id, id);
+        if (d && d.source === 'uploaded' && d.text) attachments.push(d);
+      }
+      if (!text && !attachments.length) return json(res, 400, { error: msg('emptyMessage', s.lang), code: 'empty' });
       if (text.length > cfg.limits.chat.maxMessageChars) {
         return json(res, 413, { error: msg('messageTooLong', s.lang), code: 'too_long' });
       }
+      const userText = text || msg('uploadPrompt', s.lang);
       const historyMatches = body.contextVersion === contextVersion(s);
       const history = historyMatches ? sanitizeHistory(body.history, cfg.limits) : [];
       const demo = demoKindForText(text);
@@ -406,7 +457,7 @@ async function route(req, res) {
             });
           }
         }
-        const out = await runAgent({ sid: s.id, lang: s.lang, history, userText: text, limiter, demo });
+        const out = await runAgent({ sid: s.id, lang: s.lang, history, userText, limiter, demo, attachments });
         // The demo flag is written with the records in runTool. Recipe
         // searches must never retag an existing personal fact as a demo item.
         return json(res, 200, {
@@ -417,6 +468,7 @@ async function route(req, res) {
           provider: out.provider,
           model: out.model,
           demo,
+          attachments: attachments.map((a) => ({ id: a.id, name: a.name, kind: a.kind, title: a.title, size: a.size, chars: (a.text || '').length })),
           lang: s.lang,
         });
       } catch (err) {
@@ -428,6 +480,62 @@ async function route(req, res) {
         return json(res, 500, { error: msg('internal', s.lang), code: 'internal' });
       } finally {
         lease.release();
+      }
+    }
+
+    /* ------------------------------ uploads ---------------------------- */
+    if (method === 'POST' && p === '/api/uploads') {
+      const s = pickSession(req, res, cfg);
+      const maxBytes = (cfg.limits.uploads && cfg.limits.uploads.maxBytes) || MAX_UPLOAD_BYTES;
+      let raw;
+      try {
+        raw = await readRawBody(req, maxBytes);
+      } catch (err) {
+        const tooBig = err.code === 'too_large';
+        return json(res, tooBig ? 413 : 400, { error: msg(tooBig ? 'uploadTooLarge' : 'uploadFailed', s.lang), code: tooBig ? 'upload_too_large' : 'upload_failed' });
+      }
+      let filename = '';
+      try {
+        filename = decodeURIComponent(String(req.headers['x-filename'] || ''));
+      } catch {
+        filename = '';
+      }
+      if (!filename) return json(res, 400, { error: msg('uploadName', s.lang), code: 'upload_name' });
+      if (!raw.length) return json(res, 400, { error: msg('uploadEmpty', s.lang), code: 'upload_empty' });
+      if (raw.length > maxBytes) return json(res, 413, { error: msg('uploadTooLarge', s.lang), code: 'upload_too_large' });
+      try {
+        const meta = classifyUpload(filename, raw);
+        const quota = limiter.tryTool(s.id, 'upload');
+        if (!quota.ok) return json(res, 429, { error: msg('uploadQuota', s.lang), code: 'upload_quota' });
+        const extracted = extractDocument(meta.kind, raw);
+        const title = meta.name.replace(/\.[^.]+$/, '') || meta.name;
+        const saved = store.addDocument(s.id, {
+          kind: meta.kind,
+          title,
+          name: meta.name,
+          mime: meta.mime,
+          bytes: raw,
+          source: 'uploaded',
+          text: extracted.text,
+        });
+        return json(res, 201, {
+          ok: true,
+          upload: { ...saved, chars: extracted.chars, truncated: extracted.truncated, downloadUrl: `/api/documents/${saved.id}` },
+        });
+      } catch (err) {
+        const map = {
+          upload_too_large: 'uploadTooLarge',
+          document_too_large: 'uploadTooLarge',
+          upload_bad_type: 'uploadBadType',
+          upload_no_text: 'uploadNoText',
+          upload_invalid: 'uploadInvalid',
+          upload_empty: 'uploadEmpty',
+          upload_name: 'uploadName',
+        };
+        const code = map[err.code] ? err.code : 'upload_failed';
+        const status = code === 'upload_too_large' ? 413 : code === 'upload_failed' ? 500 : 400;
+        if (status === 500) console.error('[upload] failed:', err.message);
+        return json(res, status, { error: msg(map[code] || 'uploadFailed', s.lang), code });
       }
     }
 
@@ -454,6 +562,21 @@ async function route(req, res) {
         'x-content-type-options': 'nosniff',
       });
       return res.end(method === 'HEAD' ? undefined : doc.bytes);
+    }
+    if (method === 'DELETE' && p.startsWith('/api/documents/')) {
+      // Discard an uploaded file that was never sent (the ✕ on a pending chip).
+      // Only the owning session's uploads can be removed; files Cocoa made stay.
+      const s = pickSession(req, res, cfg);
+      let id = '';
+      try {
+        id = decodeURIComponent(p.slice('/api/documents/'.length));
+      } catch {
+        id = '';
+      }
+      const doc = /^[a-z0-9_]+$/i.test(id) ? store.getDocument(s.id, id) : null;
+      if (!doc || doc.source !== 'uploaded') return json(res, 404, { error: 'not found' });
+      const removed = store.removeDocument(s.id, id);
+      return json(res, 200, { ok: true, removed });
     }
 
     /* ----------------------------- memory ------------------------------ */

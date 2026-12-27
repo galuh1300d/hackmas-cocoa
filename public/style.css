@@ -909,6 +909,128 @@ button {
   color: #f2fff7;
 }
 
+/* attachments */
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  background: #fffdf8;
+  border: 1.5px solid #e2caa4;
+  border-radius: 999px;
+  padding: 4px 8px 4px 10px;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.attach-chip.uploading {
+  border-style: dashed;
+  color: var(--muted);
+  padding: 4px 12px;
+  font-style: italic;
+}
+
+.attach-icon {
+  font-size: 1rem;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.attach-text {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.attach-name {
+  font-weight: 700;
+  color: var(--red-deep);
+  overflow-wrap: anywhere;
+}
+
+.attach-meta {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.attach-remove {
+  flex: 0 0 auto;
+  border: 0;
+  background: #f3e3c8;
+  color: var(--red-deep);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.attach-remove:hover:not([disabled]) {
+  background: #e9cfa7;
+}
+
+.attach-remove[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn.attach {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.5px solid #d9c09a;
+  background: #fffdf8;
+  color: var(--red-deep);
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.btn.attach:hover:not([disabled]) {
+  border-color: var(--red);
+  background: #fff4e3;
+}
+
+.composer.dropping input {
+  border-color: var(--pine);
+  background: #f0fff6;
+}
+
+.composer.dropping .btn.attach {
+  border-color: var(--pine);
+  background: #f0fff6;
+}
+
+.msg.user .attach-chip {
+  background: rgba(255, 250, 240, 0.94);
+}
+
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+  white-space: normal;
+}
+
+.msg-files .attach-chip {
+  padding: 3px 9px;
+}
+
+.msg-files .attach-remove {
+  display: none;
+}
+
 /* composer */
 
 .composer {

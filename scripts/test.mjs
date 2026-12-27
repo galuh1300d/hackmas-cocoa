@@ -1034,3 +1034,365 @@ test('llm: providers are tried in config order — a Coarena error fails over to
     await new Promise((r) => server.close(r));
   }
 });
+
+/* ------------------------------ uploads: extract ------------------------------ */
+
+test('extract: classifyUpload sniffs extensions, magic bytes and names; rejects unknown and disguised types', async () => {
+  const ex = await import('../lib/extract.mjs');
+  const ok = (name, buf) => ex.classifyUpload(name, buf);
+  assert.equal(ok('catatan.docx', Buffer.from('PK\x03\x04xxxx')).kind, 'docx');
+  assert.equal(ok('anggaran.XLSX', Buffer.from('PK\x03\x04xxxx')).kind, 'xlsx');
+  assert.equal(ok('laporan.pdf', Buffer.from('%PDF-1.4 x')).kind, 'pdf');
+  assert.equal(ok('laporan.pdf', Buffer.from('%PDF-1.4 x')).mime, 'application/pdf');
+  assert.equal(ok('resep.txt', Buffer.from('cokelat hangat')).kind, 'txt');
+  assert.equal(ok('README.md', Buffer.from('# Catatan')).kind, 'md');
+  assert.equal(ok('belanja.csv', Buffer.from('a,b\n1,2')).kind, 'csv');
+  assert.equal(ok('data.json', Buffer.from('{"a":1}')).kind, 'json');
+  // No extension: sniff the content instead of refusing.
+  assert.equal(ok('tanpa-nama', Buffer.from('%PDF-1.4')).kind, 'pdf');
+  assert.equal(ok('tanpa-nama', Buffer.from('halo dunia')).kind, 'txt');
+  // External names are reduced to a safe basename.
+  const dirty = ok('..\\..\\etc/passwd.txt', Buffer.from('hi'));
+  assert.equal(/[\\/]/.test(dirty.name), false);
+  assert.ok(dirty.name.endsWith('passwd.txt'));
+
+  const bad = (name, buf, code) => assert.throws(() => ex.classifyUpload(name, buf), (e) => e.code === code, `${name} should be ${code}`);
+  bad('lama.doc', Buffer.from('PK\x03\x04'), 'upload_bad_type'); // legacy Office is refused with a clear message
+  bad('virus.exe', Buffer.from('MZ....'), 'upload_bad_type');
+  bad('palsu.pdf', Buffer.from('bukan pdf sama sekali'), 'upload_bad_type'); // extension lies about content
+  bad('palsu.docx', Buffer.from('%PDF-1.4'), 'upload_bad_type');
+  bad('pdf-dalam-txt.txt', Buffer.from('%PDF-1.4'), 'upload_bad_type');
+  bad('arsip.txt', Buffer.from('PK\x03\x04data'), 'upload_bad_type');
+  bad('biner.txt', Buffer.from([0x41, 0x00, 0x42]), 'upload_bad_type');
+  bad('kosong.txt', Buffer.alloc(0), 'upload_empty');
+  bad('', Buffer.from('x'), 'upload_name');
+  bad('   ', Buffer.from('x'), 'upload_name');
+  bad('besar.txt', Buffer.alloc(ex.MAX_UPLOAD_BYTES + 1, 0x61), 'upload_too_large');
+});
+
+test('extract: docx turns runs, headings, bullets, line breaks and tables into readable text', async () => {
+  const ex = await import('../lib/extract.mjs');
+  const docXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Ringkasan Rapat</w:t></w:r></w:p>' +
+    '<w:p><w:r><w:t xml:space="preserve">Harga kopi &amp; susu naik </w:t></w:r><w:r><w:t>10%. Ada &#8220;kutipan&#8221;.</w:t></w:r></w:p>' +
+    '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Kopi arabika</w:t></w:r></w:p>' +
+    '<w:p><w:r><w:t>Baris satu</w:t><w:br/><w:t>Baris dua</w:t><w:tab/><w:t>kolom</w:t></w:r></w:p>' +
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Barang</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Qty</w:t></w:r></w:p></w:tc></w:tr>' +
+    '<w:tr><w:tc><w:p><w:r><w:t>Kopi</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+    '<w:p/><w:p><w:r><w:t></w:t></w:r></w:p>' +
+    '</w:body></w:document>';
+  const zip = docs.zip([{ name: 'word/document.xml', data: docXml }]);
+  const out = ex.extractDocument('docx', zip);
+  assert.equal(out.truncated, false);
+  assert.equal(out.chars, out.text.length);
+  assert.match(out.text, /^# Ringkasan Rapat$/m, 'Heading1 style becomes a markdown heading');
+  assert.match(out.text, /Harga kopi & susu naik 10%\. Ada \u201ckutipan\u201d\./, 'runs join on one line and entities decode');
+  assert.match(out.text, /^- Kopi arabika$/m, 'numbered/bulleted paragraph gets a dash');
+  assert.match(out.text, /Baris satu\nBaris dua\tkolom/, 'w:br and w:tab are kept');
+  assert.match(out.text, /^Barang \| Qty$/m, 'table rows are joined with pipes');
+  assert.match(out.text, /^Kopi \| 3$/m);
+
+  // Round-trip: what Cocoa makes, Cocoa can read back.
+  const made = docs.createDocx({ title: 'Surat Lamaran', content: '## Halo\nSaya ingin melamar sebagai barista.\n\n- Ramah\n- Tepat waktu' });
+  const back = ex.extractDocument('docx', made.bytes);
+  assert.match(back.text, /Surat Lamaran/);
+  assert.match(back.text, /## Halo/);
+  assert.match(back.text, /- Ramah/);
+  assert.match(back.text, /Saya ingin melamar sebagai barista\./);
+
+  assert.throws(() => ex.extractDocument('docx', docs.zip([{ name: 'hello.txt', data: 'hi' }])), (e) => e.code === 'upload_bad_type', 'a zip that is not a Word file');
+  assert.throws(() => ex.extractDocument('docx', Buffer.from('PK\x03\x04 rusak')), (e) => e.code === 'upload_invalid', 'truncated zip');
+  assert.throws(() => ex.extractDocument('docx', docs.zip([{ name: 'word/document.xml', data: '<w:document><w:body><w:p/></w:body></w:document>' }])), (e) => e.code === 'upload_no_text', 'no text');
+});
+
+test('extract: xlsx reads shared strings, inline strings, numbers, booleans and formulas — never evaluates formulas', async () => {
+  const ex = await import('../lib/extract.mjs');
+  const shared = '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Kopi arabika</t></si><si><r><t>Cokelat </t></r><r><t>hangat</t></r></si></sst>';
+  const sheet1 =
+    '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>42</v></c><c r="D1" t="b"><v>1</v></c></row>' +
+    '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" t="inlineStr"><is><t>Catatan</t></is></c><c r="C2"><f>C1*2</f><v>84</v></c><c r="D2" t="e"><v>#DIV/0!</v></c></row>' +
+    '</sheetData></worksheet>';
+  const sheet2 = '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="B1" t="inlineStr"><is><t>Rp 18.000</t></is></c></row></sheetData></worksheet>';
+  const wb = '<?xml version="1.0"?><workbook><sheets><sheet name="Belanja" sheetId="1" r:id="rId1"/><sheet name="Harga" sheetId="2" r:id="rId2"/></sheets></workbook>';
+  const rels = '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>';
+  const book = docs.zip([
+    { name: 'xl/workbook.xml', data: wb },
+    { name: 'xl/_rels/workbook.xml.rels', data: rels },
+    { name: 'xl/sharedStrings.xml', data: shared },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet1 },
+    { name: 'xl/worksheets/sheet2.xml', data: sheet2 },
+  ]);
+  const out = ex.extractDocument('xlsx', book);
+  assert.match(out.text, /^## Sheet: Belanja$/m);
+  assert.match(out.text, /^Kopi arabika \|  \| 42 \| TRUE$/m, 'shared string, gap cell, number, boolean');
+  assert.match(out.text, /^Cokelat hangat \| Catatan \| 84 \| #ERR$/m, 'rich text shared string, inline string, cached formula value, error');
+  assert.match(out.text, /^## Sheet: Harga$/m);
+  assert.match(out.text, /^ \| Rp 18\.000$/m, 'second sheet keeps its column offset');
+  assert.equal(/54|C1\*2/.test(out.text.replace('C1*2', '')), false, 'formula text is never shown as a value');
+
+  // What Cocoa makes, Cocoa can read back.
+  const made = docs.createXlsx({ title: 'Nota', columns: ['Barang', 'Qty', 'Harga'], rows: [['Kopi', 3, 555000], ['Cookies', 2, 120000]] });
+  const back = ex.extractDocument('xlsx', made.bytes);
+  assert.match(back.text, /Barang \| Qty \| Harga/);
+  assert.match(back.text, /Kopi \| 3 \| 555000/);
+  assert.match(back.text, /Cookies \| 2 \| 120000/);
+
+  // A huge sheet is capped with a visible note and flagged as truncated.
+  const rowsXml = Array.from({ length: 605 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t>baris ${i + 1}</t></is></c></row>`).join('');
+  const big = docs.zip([{ name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: rels }, { name: 'xl/worksheets/sheet1.xml', data: `<worksheet><sheetData>${rowsXml}</sheetData></worksheet>` }]);
+  const capped = ex.extractDocument('xlsx', big);
+  assert.equal(capped.truncated, true);
+  assert.match(capped.text, /more rows in "Belanja"/);
+  assert.match(capped.text, /baris 600/);
+  assert.equal(/baris 601\b/.test(capped.text), false);
+
+  assert.throws(() => ex.extractDocument('xlsx', docs.zip([{ name: 'hello.txt', data: 'hi' }])), (e) => e.code === 'upload_bad_type');
+  assert.throws(() => ex.extractDocument('xlsx', docs.zip([{ name: 'xl/workbook.xml', data: '<workbook/>' }])), (e) => e.code === 'upload_no_text');
+});
+
+test('extract: pdf reads plain and Flate-compressed text streams, escapes, hex strings and TJ spacing', async () => {
+  const ex = await import('../lib/extract.mjs');
+  // Text-showing operators straight from a content stream.
+  assert.equal(ex.extractPdfContent('BT (Halo \\(dunia\\) \\101) Tj ET'), 'Halo (dunia) A');
+  assert.equal(ex.extractPdfContent('BT <48656C6C6F> Tj ET'), 'Hello');
+  assert.equal(ex.extractPdfContent('BT [(Cocoa) -300 (cinnamon)] TJ ET'), 'Cocoa cinnamon');
+  assert.equal(ex.extractPdfContent('BT (satu) Tj (dua) \' ET'), 'satu\ndua');
+  assert.equal(ex.extractPdfContent('BT 1 0 0 1 72 720 Tm (tanpa operator) Tj 0 -14 Td (baris dua) Tj ET'), 'tanpa operator\nbaris dua');
+
+  // Round-trip: the PDF Cocoa made (uncompressed text streams).
+  const made = docs.createPdf({ title: 'Laporan Singkat', content: '## Pendahuluan\nIsi laporan tentang cokelat hangat.' });
+  const back = ex.extractDocument('pdf', made.bytes);
+  assert.match(back.text, /Laporan Singkat/);
+  assert.match(back.text, /cokelat hangat/);
+
+  // Real-world PDFs compress content with /FlateDecode.
+  const content = 'BT /F1 12 Tf 72 720 Td (Laporan keuangan minggu ini) Tj 0 -14 Td [(Total) -20 (belanja) -250 (kopi)] TJ ET';
+  const deflated = zlib.deflateSync(Buffer.from(content, 'latin1'));
+  const flatePdf = Buffer.concat([
+    Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Length ${deflated.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'),
+    deflated,
+    Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1'),
+  ]);
+  const out = ex.extractDocument('pdf', flatePdf);
+  assert.match(out.text, /Laporan keuangan minggu ini/);
+  assert.match(out.text, /Totalbelanja kopi/);
+
+  assert.throws(() => ex.extractDocument('pdf', Buffer.from('%PDF-1.4\n1 0 obj << /Encrypt 9 0 R >> endobj\n%%EOF\n')), (e) => e.code === 'upload_no_text', 'encrypted PDF');
+  assert.throws(() => ex.extractDocument('pdf', Buffer.from('%PDF-1.4\nnothing to read here\n%%EOF\n')), (e) => e.code === 'upload_no_text', 'no content streams');
+  // An image-only (scanned) page has no text layer.
+  const img = zlib.deflateSync(Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]));
+  const scanned = Buffer.concat([
+    Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Subtype /Image /Filter /FlateDecode /Length ${img.length} >>\nstream\n`, 'latin1'),
+    img,
+    Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1'),
+  ]);
+  assert.throws(() => ex.extractDocument('pdf', scanned), (e) => e.code === 'upload_no_text', 'scanned PDF');
+});
+
+test('extract: plain text formats decode, pretty-print JSON, refuse binary and truncate long text', async () => {
+  const ex = await import('../lib/extract.mjs');
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Halo\r\nDunia\r\n\r\n\r\nSelesai  ')]);
+  assert.equal(ex.extractDocument('txt', bom).text, 'Halo\nDunia\n\nSelesai');
+  assert.equal(ex.extractDocument('md', Buffer.from('# Judul\n\n- satu')).text, '# Judul\n\n- satu');
+  assert.equal(ex.extractDocument('csv', Buffer.from('nama,jumlah\nkopi,2\nsusu,4')).text, 'nama,jumlah\nkopi,2\nsusu,4');
+  assert.equal(ex.extractDocument('json', Buffer.from('{"nama":"Cocoa","suka":["kopi","kayu manis"]}')).text, '{\n  "nama": "Cocoa",\n  "suka": [\n    "kopi",\n    "kayu manis"\n  ]\n}');
+  assert.equal(ex.extractDocument('json', Buffer.from('{bukan json}')).text, '{bukan json}', 'invalid JSON stays as text');
+  assert.throws(() => ex.extractDocument('txt', Buffer.from([0x41, 0x00, 0x42])), (e) => e.code === 'upload_bad_type');
+  assert.throws(() => ex.extractDocument('txt', Buffer.from('   \n\t  ')), (e) => e.code === 'upload_no_text');
+
+  const long = 'kata '.repeat(20000); // 100,000 characters
+  const cut = ex.extractDocument('txt', Buffer.from(long));
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.chars <= ex.MAX_EXTRACT_CHARS + 60);
+  assert.match(cut.text, /\[… text truncated at 60000 characters\]$/);
+});
+
+test('store: uploaded documents keep text and source, list chars without content, and are wiped on reset', () => {
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  const other = sessions.createGuest(L).id;
+  const word = docs.createDocx({ title: 'Surat', content: '# Halo\nIsi surat.' });
+  const up = store.addDocument(sid, {
+    kind: 'docx',
+    title: 'Surat',
+    name: 'surat.docx',
+    mime: docs.DOC_FORMATS.docx.mime,
+    bytes: word.bytes,
+    source: 'uploaded',
+    text: 'Halo\nIsi surat.',
+  });
+  assert.equal(up.source, 'uploaded');
+  const list = store.listDocuments(sid);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].source, 'uploaded');
+  assert.equal(list[0].chars, 'Halo\nIsi surat.'.length);
+  assert.equal(Object.hasOwn(list[0], 'text'), false, 'listings never carry the extracted text');
+  assert.equal(Object.hasOwn(list[0], 'bytes'), false);
+  const full = store.getDocument(sid, up.id);
+  assert.equal(full.text, 'Halo\nIsi surat.');
+  assert.equal(full.source, 'uploaded');
+  assert.equal(Buffer.compare(full.bytes, word.bytes), 0, 'original bytes are kept untouched');
+  assert.equal(store.getDocument(other, up.id), null, 'uploads are owner-only');
+
+  // Upload-only formats cannot be stored as made documents, and vice versa.
+  assert.throws(() => store.addDocument(sid, { kind: 'txt', name: 'a.txt', mime: 'text/plain', bytes: Buffer.from('x') }), (e) => e.code === 'bad_format');
+  assert.throws(() => store.addDocument(sid, { kind: 'exe', name: 'a.exe', mime: 'application/octet-stream', bytes: Buffer.from('x'), source: 'uploaded' }), (e) => e.code === 'bad_format');
+  // Stored text is capped, the row stays readable.
+  const capped = store.addDocument(sid, { kind: 'txt', title: 'Long', name: 'long.txt', mime: 'text/plain', bytes: Buffer.from('hi'), source: 'uploaded', text: 'x'.repeat(250000) });
+  assert.equal(store.getDocument(sid, capped.id).text.length, 200000);
+  // A made document has no stored text (it is extracted on demand instead).
+  const made = store.addDocument(sid, { kind: 'pdf', title: 'Catatan', name: 'catatan.pdf', mime: 'application/pdf', bytes: docs.createPdf({ title: 'C', content: 'Isi.' }).bytes });
+  assert.equal(store.getDocument(sid, made.id).text, null);
+  assert.equal(store.listDocuments(sid).find((d) => d.id === made.id).source, 'made');
+
+  store.resetSession(sid);
+  assert.equal(store.listDocuments(sid).length, 0, 'reset removes uploads too');
+  assert.equal(store.getDocument(sid, up.id), null);
+  assert.equal(store.getDocument(sid, capped.id), null);
+});
+
+test('tools: read_document pages through text, defaults to the newest upload, and stays inside the session', async () => {
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  const other = sessions.createGuest(L).id;
+  const text = Array.from({ length: 800 }, (_, i) => `baris ${i + 1}`).join('\n'); // ~8,400 chars
+  const up = store.addDocument(sid, { kind: 'txt', title: 'Catatan', name: 'catatan.txt', mime: 'text/plain', bytes: Buffer.from(text), source: 'uploaded', text });
+  const ctx = { sid, lang: 'en', limiter: createLimiter(L) };
+  const first = await tools.runTool(ctx, 'read_document', {});
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal(first.document.id, up.id, 'no id → newest upload');
+  assert.equal(first.document.source, 'uploaded');
+  assert.equal(first.offset, 0);
+  assert.equal(first.text, text.slice(0, 6000));
+  assert.equal(first.next_offset, 6000);
+  assert.equal(first.total_chars, text.length);
+  assert.match(first.note, /More text remains/);
+  const tail = await tools.runTool(ctx, 'read_document', { document_id: up.id, offset: 6000, limit: 8000 });
+  assert.equal(tail.ok, true);
+  assert.equal(tail.next_offset, null);
+  assert.match(tail.note, /End of document/);
+  assert.equal(first.text + tail.text, text, 'the two pages cover the whole document');
+  // limit is clamped to 8000: with a short text the whole file comes back in one call.
+  const clamped = await tools.runTool(ctx, 'read_document', { document_id: up.id, offset: 0, limit: 99999 });
+  assert.equal(clamped.text, text, 'the whole 7,891 character file fits under the 8,000 cap');
+  assert.equal(clamped.next_offset, null);
+  const long = store.addDocument(sid, { kind: 'txt', title: 'Panjang', name: 'panjang.txt', mime: 'text/plain', bytes: Buffer.from('x'), source: 'uploaded', text: 'y'.repeat(20000) });
+  const big = await tools.runTool(ctx, 'read_document', { document_id: long.id, offset: 0, limit: 99999 });
+  assert.equal(big.text.length, 8000, 'limit is clamped to 8,000 characters per call');
+  assert.equal(big.next_offset, 8000);
+  assert.equal(big.total_chars, 20000);
+  const beyond = await tools.runTool(ctx, 'read_document', { document_id: up.id, offset: 999999 });
+  assert.equal(beyond.ok, true);
+  assert.equal(beyond.text, '');
+  assert.equal(beyond.next_offset, null);
+
+  // A document Cocoa made has no stored text — read_document extracts it from the bytes.
+  const made = await tools.runTool(ctx, 'make_document', { kind: 'docx', title: 'Resep', content: '## Cokelat\nPanaskan susu dengan kayu manis.' });
+  const rd = await tools.runTool(ctx, 'read_document', { document_id: made.document.id, limit: 400 });
+  assert.equal(rd.ok, true, JSON.stringify(rd));
+  assert.match(rd.text, /Panaskan susu dengan kayu manis/);
+
+  // Someone else's upload is invisible, and unknown ids are a clean tool error.
+  const snoop = await tools.runTool({ ...ctx, sid: other }, 'read_document', { document_id: up.id });
+  assert.equal(snoop.ok, false);
+  assert.equal(snoop.code, 'not_found');
+  const unknown = await tools.runTool(ctx, 'read_document', { document_id: 'd_000000000000' });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.code, 'not_found');
+  const emptyCtx = { sid: sessions.createGuest(L).id, lang: 'id', limiter: createLimiter(L) };
+  const none = await tools.runTool(emptyCtx, 'read_document', {});
+  assert.equal(none.ok, false);
+  assert.equal(none.code, 'not_found');
+  assert.match(none.error, /id/);
+});
+
+test('agent: attached documents are inlined in the user message with truncation notes and listed in the system prompt', async () => {
+  const { attachmentContext, buildSystemPrompt } = await import('../lib/agent.mjs');
+  const a = { id: 'd_aaaaaaaaaaaa', name: 'a.txt', kind: 'txt', size: 9000, text: 'a'.repeat(9000) };
+  const b = { id: 'd_bbbbbbbbbbbb', name: 'b.txt', kind: 'txt', size: 9000, text: 'b'.repeat(9000) };
+  const ctx = attachmentContext([a, b]);
+  assert.match(ctx, /--- Attached document \[d_aaaaaaaaaaaa\] "a\.txt" \(TXT file, 9000 bytes, 9000 characters of text extracted\) ---/);
+  assert.match(ctx, new RegExp(`showing characters 0-8000 of 9000\\. Call read_document with document_id="d_aaaaaaaaaaaa" and offset=8000`));
+  assert.match(ctx, new RegExp(`showing characters 0-6000 of 9000\\. Call read_document with document_id="d_bbbbbbbbbbbb" and offset=6000`), 'the turn budget caps the second document');
+  assert.equal(ctx.includes('a'.repeat(8001)), false, 'no document is inlined past 8,000 characters');
+  assert.equal(ctx.includes('b'.repeat(6001)), false);
+  const small = attachmentContext([{ id: 'd_cccccccccccc', name: 'c.md', kind: 'md', size: 11, text: 'halo dunia' }]);
+  assert.match(small, /halo dunia/);
+  assert.equal(/Call read_document/.test(small), false, 'short documents are fully inlined with no note');
+
+  clearAll();
+  const sid = sessions.createGuest(L).id;
+  store.addDocument(sid, { kind: 'txt', title: 'Catatan Rapat', name: 'catatan-rapat.txt', mime: 'text/plain', bytes: Buffer.from('Rahasia'), source: 'uploaded', text: 'Rahasia' });
+  const prompt = buildSystemPrompt({ sid, lang: 'en', now: new Date('2026-12-27T03:00:00Z') });
+  assert.match(prompt, /Documents the user uploaded to this conversation/);
+  assert.match(prompt, /"catatan-rapat\.txt" — TXT file, 7 characters extracted/);
+  assert.match(prompt, /read_document\(document_id, offset, limit\)/);
+});
+
+test('agent: an attachment is sent inline to the model and the returned tool events survive the turn', async () => {
+  const http = await import('node:http');
+  const { runAgent } = await import('../lib/agent.mjs');
+  const { resetProviderStatus } = await import('../lib/status.mjs');
+  clearAll();
+  resetProviderStatus();
+  const sid = sessions.createGuest(L).id;
+  const cfgFile = path.join(TMP, 'config.json');
+  const goodConfig = fs.readFileSync(cfgFile, 'utf8');
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw || '{}');
+    seen.push(body);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Ringkasan: anggaran kopi Rp 30.000 per hari.' }, finish_reason: 'stop' }] }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/v1/gateway/custom_api/conn_test` } },
+    llm: [{ name: 'Upload Provider', connector: 'llm', model: 'test-model' }],
+  }));
+  try {
+    const up = store.addDocument(sid, { kind: 'txt', title: 'Anggaran', name: 'anggaran.txt', mime: 'text/plain', bytes: Buffer.from('Anggaran kopi Rp 30.000 per hari.'), source: 'uploaded', text: 'Anggaran kopi Rp 30.000 per hari.' });
+    const out = await runAgent({ sid, lang: 'en', userText: 'Summarize this.', attachments: [store.getDocument(sid, up.id)] });
+    assert.equal(out.text, 'Ringkasan: anggaran kopi Rp 30.000 per hari.');
+    assert.equal(seen.length, 1);
+    const msgs = seen[0].messages;
+    const sys = msgs.find((m) => m.role === 'system');
+    assert.match(sys.content, /Documents the user uploaded to this conversation/);
+    assert.match(sys.content, /"anggaran\.txt"/);
+    assert.ok((seen[0].tools || []).some((t) => t.function.name === 'read_document'), 'read_document is offered');
+    const lastUser = msgs.at(-1);
+    assert.equal(lastUser.role, 'user');
+    assert.match(lastUser.content, /^Summarize this\./);
+    assert.match(lastUser.content, /The user attached a document to this message:/);
+    assert.match(lastUser.content, new RegExp(`Attached document \\[${up.id}\\] "anggaran\\.txt"`));
+    assert.match(lastUser.content, /Anggaran kopi Rp 30\.000 per hari\./);
+    assert.match(lastUser.content, new RegExp(`end of attached document \\[${up.id}\\]`));
+    // Without attachments the message is untouched.
+    await runAgent({ sid, lang: 'en', userText: 'Biasa saja.' });
+    assert.equal(seen[1].messages.at(-1).content, 'Biasa saja.');
+  } finally {
+    fs.writeFileSync(cfgFile, goodConfig);
+    resetProviderStatus();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('limits: the upload quota is counted separately from making documents and reading pages', () => {
+  const limiter = createLimiter(mergeLimits(DEFAULT_LIMITS, { uploads: { sessionDayMax: 1, globalDayMax: 10 }, tools: { docSessionDayMax: 1, docGlobalDayMax: 10 } }));
+  assert.equal(limiter.tryTool('s1', 'upload').ok, true);
+  const second = limiter.tryTool('s1', 'upload');
+  assert.equal(second.ok, false);
+  assert.equal(second.reason, 'upload_session', 'reason is surfaced to the route');
+  assert.equal(limiter.tryTool('s1', 'doc').ok, true, 'upload quota does not consume the document quota');
+  assert.equal(limiter.tryTool('s1', 'doc').ok, false);
+  assert.equal(limiter.tryTool('s1', 'read').ok, true, 'nor the page-reading quota');
+  assert.equal(limiter.tryTool('s2', 'upload').ok, true, 'another session has its own allowance');
+  limiter.reset();
+  assert.equal(limiter.tryTool('s1', 'upload').ok, true);
+});

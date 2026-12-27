@@ -90,7 +90,15 @@ function scriptCompletion(body) {
           parts.push(id ? 'Pencariannya tidak menemukan hasil yang berguna.' : "The search didn't turn up anything useful.");
         }
       }
-      if (r.document && r.ok) {
+      if (r.document && r.ok && typeof r.text === 'string') {
+        const flat = String(r.text).replace(/\s+/g, ' ').trim().slice(0, 140);
+        parts.push(
+          id
+            ? `Aku sudah membaca dokumen ${r.document.name}: ${flat}`
+            : `I read ${r.document.name}: ${flat}`
+        );
+      }
+      if (r.document && r.ok && typeof r.text !== 'string') {
         parts.push(
           id
             ? `Sudah kubuatkan file ${r.document.name} (${r.document.title}). Klik kartu Dokumen di bawah untuk mengunduhnya.`
@@ -104,6 +112,37 @@ function scriptCompletion(body) {
 
   const text = String(last.content || '');
   const lower = text.toLowerCase();
+
+  // A message with an attached document: read it through the tool (the inline
+  // copy may be truncated), and make a new file only when the typed ask says so.
+  if (/Attached document \[/.test(text)) {
+    const typed = text.split('\n\nThe user attached')[0] || text;
+    const tl = typed.toLowerCase();
+    const attachedCalls = [];
+    const attachedId = /\[(d_[a-z0-9]+)\]\s*"/.exec(text);
+    if (toolNames.has('read_document')) {
+      attachedCalls.push(toolCall('read_document', attachedId ? { document_id: attachedId[1], offset: 0, limit: 1500 } : { offset: 0, limit: 1500 }));
+    }
+    const asksWord = toolNames.has('make_document') && /\b(word|docx|doc)\b/.test(tl);
+    const asksExcel = toolNames.has('make_document') && /\b(excel|xlsx|spreadsheet)\b/.test(tl);
+    const asksPdf = toolNames.has('make_document') && /\bpdf\b/.test(tl);
+    if (asksExcel) {
+      attachedCalls.push(
+        toolCall('make_document', {
+          kind: 'xlsx',
+          title: id ? 'Anggaran Mingguan' : 'Weekly Budget',
+          sheet_name: id ? 'Anggaran' : 'Budget',
+          columns: id ? ['Pos', 'Jumlah'] : ['Item', 'Amount'],
+          rows: id ? [['Kopi', 30000], ['Susu', 20000], ['Total', 50000]] : [['Coffee', 30], ['Milk', 20], ['Total', 50]],
+        })
+      );
+    } else if (asksPdf) {
+      attachedCalls.push(toolCall('make_document', { kind: 'pdf', title: id ? 'Ringkasan Dokumen' : 'Document Summary', content: id ? '## Ringkasan\n- Kopi hangat\n- Susu\n- Gula' : '## Summary\n- Warm coffee\n- Milk\n- Sugar' }));
+    } else if (asksWord) {
+      attachedCalls.push(toolCall('make_document', { kind: 'docx', title: id ? 'Ringkasan Dokumen' : 'Document Summary', content: id ? '## Ringkasan\n- Kopi hangat\n- Susu\n- Gula' : '## Summary\n- Warm coffee\n- Milk\n- Sugar' }));
+    }
+    if (attachedCalls.length) return { role: 'assistant', content: '', tool_calls: attachedCalls };
+  }
   // The morning briefing prompt.
   if (lower.includes('morning message')) {
     return {

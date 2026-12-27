@@ -14,6 +14,8 @@
 // set_reminder) → rate limit → persisted memory/stitches → the reminder fires
 // into the inbox exactly once (matched by reminder id, never by old text) →
 // inbox ack → briefing privacy → reset.
+import { buildDocument } from '../lib/docs.mjs';
+
 const BASE = (process.argv[2] || process.env.COCOA_URL || 'http://127.0.0.1:8089').replace(/\/+$/, '');
 const OWNER_KEY = process.env.COCOA_OWNER_KEY || '';
 // Optional: the local scripted gateway's admin URL (http://127.0.0.1:9999).
@@ -568,6 +570,197 @@ async function main() {
       skipped('payload: the tool result carries the download URL (needs MOCK_ADMIN_URL)');
     }
   }
+
+  console.log('15. uploads: a guest attaches their own Word, Excel, PDF or text file, Cocoa reads it and can build a new file from it');
+  const U = makeClient();
+  const V = makeClient();
+  await U.api('/api/state');
+  await V.api('/api/state');
+  const rawUpload = async (client, filename, buf) => {
+    const headers = { 'content-type': 'application/octet-stream' };
+    if (filename !== null && filename !== undefined) headers['x-filename'] = encodeURIComponent(filename);
+    if (client && client.cookie) headers.cookie = client.cookie;
+    let res;
+    try {
+      res = await fetch(`${BASE}/api/uploads`, { method: 'POST', headers, body: buf, redirect: 'manual' });
+    } catch (err) {
+      return { status: 0, json: null, text: String(err.message || err), headers: new Headers() };
+    }
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not json */
+    }
+    return { status: res.status, json, text, headers: res.headers };
+  };
+  check('a fresh guest starts with no uploads', ((await U.api('/api/state')).json?.documents || []).length === 0);
+
+  // Refusals: every one is a clear 4xx code, never a stored file.
+  const noName = await rawUpload(U, null, Buffer.from('halo'));
+  check('an upload without a file name → 400 upload_name', noName.status === 400 && noName.json?.code === 'upload_name', `got ${noName.status} ${noName.json?.code}`);
+  const emptyBody = await rawUpload(U, 'kosong.txt', Buffer.alloc(0));
+  check('an empty upload → 400 upload_empty', emptyBody.status === 400 && emptyBody.json?.code === 'upload_empty', `got ${emptyBody.status} ${emptyBody.json?.code}`);
+  const legacyDoc = await rawUpload(U, 'lama.doc', Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('legacy office')]));
+  check('a legacy .doc file → 400 upload_bad_type', legacyDoc.status === 400 && legacyDoc.json?.code === 'upload_bad_type', `got ${legacyDoc.status} ${legacyDoc.json?.code}`);
+  const exe = await rawUpload(U, 'virus.exe', Buffer.from('MZ....'));
+  check('an .exe → 400 upload_bad_type', exe.status === 400 && exe.json?.code === 'upload_bad_type', `got ${exe.status} ${exe.json?.code}`);
+  const fakePdf = await rawUpload(U, 'palsu.pdf', Buffer.from('bukan pdf sama sekali'));
+  check('a .pdf that is not a PDF → 400 upload_bad_type', fakePdf.status === 400 && fakePdf.json?.code === 'upload_bad_type', `got ${fakePdf.status} ${fakePdf.json?.code}`);
+  const zipAsTxt = await rawUpload(U, 'arsip.txt', Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('data')]));
+  check('a zip disguised as .txt → 400 upload_bad_type', zipAsTxt.status === 400 && zipAsTxt.json?.code === 'upload_bad_type', `got ${zipAsTxt.status} ${zipAsTxt.json?.code}`);
+  const scanned = await rawUpload(U, 'pindaian.pdf', Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n'));
+  check('a PDF with no extractable text → 400 upload_no_text', scanned.status === 400 && scanned.json?.code === 'upload_no_text', `got ${scanned.status} ${scanned.json?.code}`);
+  const big = await rawUpload(U, 'besar.txt', Buffer.alloc(4 * 1024 * 1024 + 1, 0x61));
+  check('a file over 4 MB → 413 upload_too_large', big.status === 413 && big.json?.code === 'upload_too_large', `got ${big.status} ${big.json?.code}`);
+  check('refused uploads leave the documents list empty', ((await U.api('/api/state')).json?.documents || []).length === 0);
+
+  // Real files the user might bring: Word, Excel, PDF and plain text.
+  const UPLOADS = [
+    {
+      name: 'Notulen Rapat.docx',
+      kind: 'docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buf: buildDocument('docx', { title: 'Notulen Rapat', content: '## Pembahasan\nRapat membahas anggaran kopi bulan Desember.\n- Kopi arabika 2 kg\n- Susu oat 4 liter' }).bytes,
+      label: 'Word',
+    },
+    {
+      name: 'Anggaran Mingguan.xlsx',
+      kind: 'xlsx',
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buf: buildDocument('xlsx', { title: 'Anggaran Mingguan', sheet_name: 'Anggaran', columns: ['Pos', 'Jumlah'], rows: [['Kopi', 30000], ['Susu', 20000], ['Total', 50000]] }).bytes,
+      label: 'Excel',
+    },
+    {
+      name: 'Resep Cokelat Hangat.pdf',
+      kind: 'pdf',
+      mime: 'application/pdf',
+      buf: buildDocument('pdf', { title: 'Resep Cokelat Hangat', content: '## Bahan\n- 200 ml susu\n- 2 sdm bubuk kakao\n- 1 batang kayu manis' }).bytes,
+      label: 'PDF',
+    },
+    {
+      name: 'Catatan-Rapat.md',
+      kind: 'md',
+      mime: 'text/markdown; charset=utf-8',
+      buf: Buffer.from('# Catatan Rapat\n\nSepakati anggaran kopi dan jadwal buka.\n', 'utf8'),
+      label: 'Markdown',
+    },
+    {
+      name: 'Daftar-Belanja.csv',
+      kind: 'csv',
+      mime: 'text/csv; charset=utf-8',
+      buf: Buffer.from('Barang,Jumlah\nKopi,2\nSusu,4\n', 'utf8'),
+      label: 'CSV',
+    },
+  ];
+  const uploaded = [];
+  for (const spec of UPLOADS) {
+    const up = await rawUpload(U, spec.name, spec.buf);
+    const u = up.json?.upload;
+    const ok = up.status === 201 && Boolean(u) && u.kind === spec.kind && u.source === 'uploaded';
+    check(`upload a ${spec.label} file → 201 with kind, name and source "uploaded"`, ok, `status=${up.status} code=${up.json?.code} body=${up.text.slice(0, 120)}`);
+    if (!ok) {
+      skipped(`${spec.label} upload download and extraction checks`);
+      continue;
+    }
+    uploaded.push(u);
+    check(`${spec.label}: name kept, title derived, size matches the bytes sent`, u.name === spec.name && u.title === spec.name.replace(/\.[^.]+$/, '') && u.size === spec.buf.length, JSON.stringify({ name: u.name, title: u.title, size: u.size }));
+    check(`${spec.label}: text was extracted (chars > 0, not truncated)`, u.chars > 0 && u.truncated === false && u.mime === spec.mime, JSON.stringify({ chars: u.chars, truncated: u.truncated, mime: u.mime }));
+    const dl = await rawGet(U, u.downloadUrl);
+    check(`${spec.label} upload: owner download → 200, same content type, byte-identical to the uploaded file`, dl.status === 200 && (dl.headers.get('content-type') || '') === spec.mime && dl.buf.equals(spec.buf), `status=${dl.status} type=${dl.headers.get('content-type')} bytes=${dl.buf.length}/${spec.buf.length}`);
+    const cd = dl.headers.get('content-disposition') || '';
+    check(`${spec.label} upload: served as an attachment with the original file name`, cd === `attachment; filename="${spec.name}"`, cd);
+    check(`${spec.label} upload: no-store and nosniff headers are set`, /no-store/.test(dl.headers.get('cache-control') || '') && dl.headers.get('x-content-type-options') === 'nosniff');
+    const head = await rawGet(U, u.downloadUrl, 'HEAD');
+    check(`${spec.label} upload: HEAD returns the size and an empty body`, head.status === 200 && Number(head.headers.get('content-length')) === spec.buf.length && head.buf.length === 0, `status=${head.status} len=${head.headers.get('content-length')}`);
+    const other = await rawGet(V, u.downloadUrl);
+    check(`${spec.label} upload: another guest cannot download it → 404`, other.status === 404, `got ${other.status}`);
+  }
+  const uState = await U.api('/api/state');
+  const upDocs = (uState.json?.documents || []).filter((d) => d.source === 'uploaded');
+  check('state lists exactly the uploads made, newest first, with source uploaded and chars', upDocs.length === uploaded.length && upDocs.map((d) => d.id).join(',') === uploaded.map((d) => d.id).reverse().join(',') && upDocs.every((d) => d.source === 'uploaded' && d.chars > 0 && d.downloadUrl === `/api/documents/${d.id}`), upDocs.map((d) => `${d.kind}:${d.chars}`).join(' '));
+  check('state upload metadata carries no text, bytes or path', upDocs.every((d) => !('text' in d) && !('bytes' in d) && !('path' in d)));
+  check('the other guest’s state still lists zero uploads', ((await V.api('/api/state')).json?.documents || []).length === 0);
+
+  // A dot-dot file name is flattened to a safe name, never a path.
+  const trav = await rawUpload(U, '../../etc/passwd.txt', Buffer.from('bukan milik siapa pun'));
+  const travName = trav.json?.upload?.name || '';
+  check('an upload named ../../etc/passwd.txt is stored under a flat safe name', trav.status === 201 && travName.length > 0 && !/[\\/]/.test(travName) && !travName.includes('..'), `status=${trav.status} name=${travName}`);
+  if (trav.status === 201) {
+    const dl = await rawGet(U, trav.json.upload.downloadUrl);
+    check('the traversal-named upload downloads as an attachment, in this session only', dl.status === 200 && (dl.headers.get('content-disposition') || '').startsWith('attachment; filename="') && dl.buf.toString() === 'bukan milik siapa pun', `status=${dl.status}`);
+    const other = await rawGet(V, trav.json.upload.downloadUrl);
+    check('another guest still gets 404 for the traversal-named upload', other.status === 404, `got ${other.status}`);
+  }
+
+  // Attach an upload to a chat turn. The scripted gateway reads it with the tool and makes a new PDF.
+  const notulen = uploaded.find((x) => x.kind === 'docx') || uploaded[0];
+  if (notulen) {
+    const mockStart = MOCK_ADMIN ? ((await mockGet(0)).at(-1) || { seq: 0 }).seq : 0;
+    await sleep(1700);
+    const chat = await U.api('/api/chat', { method: 'POST', body: { text: 'Please read the attached document and make a short PDF summary. Use make_document.', uploadIds: [notulen.id], history: [] } });
+    check('chat with an attached upload → 200', chat.status === 200, `status=${chat.status} ${chat.text.slice(0, 140)}`);
+    const att = (chat.json?.attachments || [])[0];
+    check('the response echoes the attachment (id, name, kind, chars)', chat.json?.attachments?.length === 1 && att?.id === notulen.id && att?.name === notulen.name && att?.kind === notulen.kind && att?.chars > 0, JSON.stringify(chat.json?.attachments || null));
+    const evs = chat.json?.toolEvents || [];
+    const readEv = evs.find((e) => e.name === 'read_document' && e.result?.ok);
+    // The public tool event carries the document's metadata, never its full
+    // text; the answer the model wrote from that text proves it read it.
+    const readAnswer = String(chat.json?.reply || '');
+    check('the model called read_document on the upload and got its text', Boolean(readEv) && readEv.result.document?.id === notulen.id && readEv.result.total_chars > 0 && /anggaran kopi/i.test(readAnswer), JSON.stringify(readEv?.result || {}).slice(0, 180));
+    check('read_document reports the whole document and that it reached the end', readEv?.result?.total_chars > 0 && readEv?.result?.next_offset === null, JSON.stringify({ total: readEv?.result?.total_chars, next: readEv?.result?.next_offset }));
+    check('the public read_document event carries no document text', Boolean(readEv) && !('text' in (readEv.result || {})), Object.keys(readEv?.result || {}).join(','));
+    const madeEv = evs.find((e) => e.name === 'make_document' && e.result?.ok);
+    const summary = madeEv?.result?.document;
+    check('the model made a brand-new PDF summary from the attached document', Boolean(summary) && summary.kind === 'pdf' && summary.id !== notulen.id && /\.pdf$/i.test(summary.name || ''), JSON.stringify(summary || null));
+    if (summary) {
+      const sdl = await rawGet(U, summary.downloadUrl);
+      check('the new summary PDF downloads with %PDF bytes', sdl.status === 200 && sdl.headers.get('content-type') === 'application/pdf' && sdl.buf.subarray(0, 5).toString('latin1') === '%PDF-', `status=${sdl.status} bytes=${sdl.buf.length}`);
+    }
+    const afterChat = await U.api('/api/state');
+    const listed = afterChat.json?.documents || [];
+    check('state now lists the uploads plus the new summary (uploads untouched)', listed.filter((d) => d.source === 'uploaded').length === uploaded.length + (trav.status === 201 ? 1 : 0) && (!summary || listed.some((d) => d.id === summary.id && d.source === 'made')), listed.map((d) => `${d.source}:${d.kind}`).join(' '));
+    if (MOCK_ADMIN) {
+      const reqs = (await mockGet(mockStart)).filter((r) => r.connector === 'llm');
+      const userMsg = reqs.flatMap((r) => r.messages || []).find((m) => m.role === 'user' && new RegExp(`Attached document \\[${notulen.id}\\]`).test(m.content || ''));
+      check('payload: the attached document text is inlined into the user message for the model', Boolean(userMsg) && /anggaran kopi/i.test(userMsg.content) && /end of attached document/i.test(userMsg.content));
+      const toolMsg = reqs.flatMap((r) => r.messages || []).find((m) => m.role === 'tool' && /"next_offset"/.test(m.content || ''));
+      check('payload: the read_document tool result carries the extracted text back to the model', Boolean(toolMsg) && /anggaran kopi/i.test(toolMsg.content));
+      check('payload: read_document is offered as a tool on the attached turn', reqs.some((r) => (r.toolNames || []).includes('read_document')));
+    } else {
+      skipped('payload: attached document text inlined for the model (needs MOCK_ADMIN_URL)');
+      skipped('payload: read_document tool result carries text (needs MOCK_ADMIN_URL)');
+      skipped('payload: read_document offered as a tool (needs MOCK_ADMIN_URL)');
+    }
+    // Somebody else's upload id cannot be attached by another guest.
+    const stolen = await V.api('/api/chat', { method: 'POST', body: { text: '', uploadIds: [notulen.id], history: [] } });
+    check('another guest attaching somebody else’s upload id (no text) → 400 empty, not a read', stolen.status === 400 && stolen.json?.code === 'empty', `status=${stolen.status} ${stolen.json?.code}`);
+    const vBadId = await rawGet(V, `/api/documents/${notulen.id}`);
+    check('the other guest still cannot download the attachable upload → 404', vBadId.status === 404, `got ${vBadId.status}`);
+  } else {
+    skipped('chat-with-attachment checks (no upload succeeded on this run)');
+  }
+
+  // The ✕ on a pending attachment discards an unsent upload from the session.
+  const draft = await rawUpload(U, 'coretan.txt', Buffer.from('belum dikirim ke Cocoa'));
+  const draftId = draft.json?.upload?.id;
+  const draftUrl = draft.json?.upload?.downloadUrl;
+  check('a pending upload can be discarded by its owner → 200 removed', draft.status === 201 && Boolean(draftId) && (await U.api(`/api/documents/${draftId}`, { method: 'DELETE' })).status === 200 && (await rawGet(U, draftUrl)).status === 404, `status=${draft.status}`);
+  check('the discarded upload is gone from the session’s documents list', !((await U.api('/api/state')).json?.documents || []).some((d) => d.id === draftId));
+  const keepDraft = await rawUpload(U, 'coretan2.txt', Buffer.from('tetap ada'));
+  const keepId = keepDraft.json?.upload?.id;
+  const otherDel = await V.api(`/api/documents/${keepId}`, { method: 'DELETE' });
+  check('another guest cannot discard this guest’s upload → 404, still downloadable', otherDel.status === 404 && (await rawGet(U, keepDraft.json?.upload?.downloadUrl || '/api/documents/x')).status === 200, `status=${otherDel.status}`);
+  check('deleting an unknown document id → 404', (await U.api('/api/documents/d_000000000000', { method: 'DELETE' })).status === 404);
+
+  // Reset wipes uploaded files and their download links.
+  const uReset = await U.api('/api/reset', { method: 'POST', body: {} });
+  const uAfter = await U.api('/api/state');
+  check('reset clears the guest’s uploads and documents', uReset.status === 200 && (uAfter.json?.documents || []).length === 0, `count=${(uAfter.json?.documents || []).length}`);
+  const upAfter = uploaded[0] ? await rawGet(U, uploaded[0].downloadUrl) : null;
+  check('after reset an old upload link is gone → 404', !upAfter || upAfter.status === 404, `got ${upAfter?.status}`);
+  check('reset does not touch the other guest', ((await V.api('/api/state')).json?.documents || []).length === 0);
 
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);
 }

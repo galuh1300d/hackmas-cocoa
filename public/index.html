@@ -349,7 +349,10 @@
 
           <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
 
+          <div id="attachments" class="attachments" hidden aria-live="polite"></div>
           <form id="composer" class="composer" autocomplete="off">
+            <input id="file-input" type="file" hidden multiple accept=".docx,.xlsx,.pdf,.txt,.md,.csv,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown,text/csv,application/json" />
+            <button id="attach" type="button" class="btn attach" aria-label="Attach a document" title="Attach a document">📎</button>
             <label class="sr-only" for="input">Message for Cocoa</label>
             <input id="input" name="text" type="text" maxlength="2000" placeholder="Tell Cocoa something worth remembering…" autocomplete="off" />
             <button id="send" type="submit" class="btn send">Send</button>
@@ -371,7 +374,7 @@
         <article class="card mini">
           <h2 id="about-2-h">🔑 Keys stay in Fly</h2>
           <p id="about-2">
-            Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts and upcoming reminders are sent to the model provider, and search queries to Exa — nothing else.
+            Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, reminders and the text of documents you attach are sent to the model provider, and search queries to Exa — nothing else.
           </p>
         </article>
         <article class="card mini" id="sample-card">

@@ -62,7 +62,7 @@ const T = {
       "Cocoa runs on her own Fly.io Sprite: a tiny Linux computer that sleeps when idle and wakes when called. Her memories, reminders and sweater patches live in SQLite on the Sprite's disk, so they survive restarts and closed tabs.",
     about2h: '🔑 Keys stay in Fly',
     about2p:
-      'Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts and upcoming reminders are sent to the model provider, and search queries to Exa — nothing else.',
+      'Model and search API keys stay off the Sprite. Calls go through Sprites connectors; the gateway attaches the keys inside Fly. Your messages, saved facts, upcoming reminders and the text of documents you attach are sent to the model provider, and search queries to Exa — nothing else.',
     chipRemember: '🧠 remembered',
     chipRememberDup: '🧠 already in memory',
     chipRememberFail: '🧠 not saved',
@@ -81,12 +81,31 @@ const T = {
     chipDocExcel: '📊 Excel spreadsheet',
     chipDocPdf: '📄 PDF document',
     chipDocFail: '📄 document not made',
-    docsTitle: 'Documents from Cocoa',
-    docsNote: 'Real Word, Excel and PDF files made on her Sprite — yours until you start over.',
+    docsTitle: 'Documents in this conversation',
+    docsNote: 'Real Word, Excel and PDF files Cocoa made, plus documents you attached — kept on her Sprite until you start over.',
     docKindWord: 'Word document',
     docKindExcel: 'Excel spreadsheet',
     docKindPdf: 'PDF document',
+    docKindText: 'Text file',
+    docKindMd: 'Markdown',
+    docKindCsv: 'CSV file',
+    docKindJson: 'JSON file',
     docDownload: 'Download',
+    docUploaded: 'attached by you',
+    docView: 'Open',
+    attachTitle: 'Attach a document',
+    attachAria: 'Attach a document (Word, Excel, PDF, text, CSV or JSON)',
+    attachUploading: 'Uploading…',
+    attachRemove: (name) => `Remove ${name}`,
+    attachMax: 'Up to 3 documents can go with one message.',
+    attachedOnly: '📎 Attached a document',
+    attachedLabel: 'Attached',
+    uploadPrompt: 'I attached a document. Read it and give me a short summary, then ask what I would like to do with it.',
+    uploadName: 'The uploaded file needs a name.',
+    uploadEmpty: 'That file is empty.',
+    uploadTooLarge: 'That file is too large to upload (max 4 MB).',
+    chipReadDoc: '📖 document read',
+    chipReadDocFail: '📖 document not read',
     foundViaExa: 'Found via Exa',
     popMemory: '🧠 Cinnamon stick — a memory',
     popReminder: '⏰ Bell — a reminder',
@@ -166,7 +185,7 @@ const T = {
       'Cocoa berjalan di Sprite Fly.io miliknya sendiri: komputer Linux mungil yang tidur saat sepi dan bangun saat dipanggil. Ingatan, pengingat, dan motif sweater-nya tersimpan di SQLite pada disk Sprite, jadi tetap ada setelah restart dan tab ditutup.',
     about2h: '🔑 Kunci tetap di Fly',
     about2p:
-      'Kunci API model dan pencarian tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, dan pengingat mendatang dikirim ke provider model, dan kueri pencarian ke Exa — tidak ada yang lain.',
+      'Kunci API model dan pencarian tidak pernah masuk ke Sprite. Panggilan lewat Sprites connector; gateway yang menempelkan kuncinya di dalam Fly. Pesanmu, fakta yang disimpan, pengingat mendatang, dan teks dokumen yang kamu lampirkan dikirim ke provider model, dan kueri pencarian ke Exa — tidak ada yang lain.',
     chipRemember: '🧠 diingat',
     chipRememberDup: '🧠 sudah ada di ingatan',
     chipRememberFail: '🧠 gagal disimpan',
@@ -185,12 +204,31 @@ const T = {
     chipDocExcel: '📊 spreadsheet Excel',
     chipDocPdf: '📄 dokumen PDF',
     chipDocFail: '📄 dokumen gagal dibuat',
-    docsTitle: 'Dokumen dari Cocoa',
-    docsNote: 'File Word, Excel, dan PDF asli yang dibuat di Sprite-nya — milikmu sampai kamu mulai ulang.',
+    docsTitle: 'Dokumen di percakapan ini',
+    docsNote: 'File Word, Excel, dan PDF asli buatan Cocoa, plus dokumen yang kamu lampirkan — tersimpan di Sprite-nya sampai kamu mulai ulang.',
     docKindWord: 'Dokumen Word',
     docKindExcel: 'Spreadsheet Excel',
     docKindPdf: 'Dokumen PDF',
+    docKindText: 'File teks',
+    docKindMd: 'Markdown',
+    docKindCsv: 'File CSV',
+    docKindJson: 'File JSON',
     docDownload: 'Unduh',
+    docUploaded: 'dilampirkan olehmu',
+    docView: 'Buka',
+    attachTitle: 'Lampirkan dokumen',
+    attachAria: 'Lampirkan dokumen (Word, Excel, PDF, teks, CSV, atau JSON)',
+    attachUploading: 'Mengunggah…',
+    attachRemove: (name) => `Hapus ${name}`,
+    attachMax: 'Maksimal 3 dokumen dalam satu pesan.',
+    attachedOnly: '📎 Melampirkan dokumen',
+    attachedLabel: 'Dilampirkan',
+    uploadPrompt: 'Aku melampirkan sebuah dokumen. Tolong baca dan beri ringkasan singkat, lalu tanya mau diapakan.',
+    uploadName: 'File yang diunggah butuh nama.',
+    uploadEmpty: 'File itu kosong.',
+    uploadTooLarge: 'File itu terlalu besar untuk diunggah (maks 4 MB).',
+    chipReadDoc: '📖 dokumen dibaca',
+    chipReadDocFail: '📖 dokumen gagal dibaca',
     foundViaExa: 'Ditemukan lewat Exa',
     popMemory: '🧠 Kayu manis — sebuah ingatan',
     popReminder: '⏰ Lonceng — sebuah pengingat',
@@ -233,12 +271,16 @@ let S = null; // last state from /api/state
 let skew = 0; // server clock − browser clock, ms
 let busy = false; // a chat turn is in flight
 let demoBusy = null; // 'knit' | 'recipe' | null
+let pendingUploads = []; // uploaded documents waiting to be sent with the next message
+let uploadingCount = 0; // files currently being uploaded
 let opened = false; // opening scene shrinks after first interaction
 let historyVersion = null;
 let stateRequest = 0;
 function newTranscript() {
   historyVersion = null;
   chatHistory = [];
+  pendingUploads = [];
+  renderAttachments();
   $('messages').replaceChildren();
   closePopover();
 }
@@ -354,6 +396,8 @@ function applyTexts({ silent = false } = {}) {
   $('open-alt').textContent = t('openAlt');
   $('input').placeholder = t('inputPlaceholder');
   $('send').textContent = t('send');
+  $('attach').setAttribute('aria-label', t('attachAria'));
+  $('attach').title = t('attachTitle');
   $('hint').textContent = t('hint');
   $('btn-reset').textContent = t('reset');
   $('video-link').textContent = t('videoLink');
@@ -371,6 +415,7 @@ function applyTexts({ silent = false } = {}) {
   renderBriefing();
   renderDelivered();
   renderDocuments();
+  renderAttachments();
   if (popKind) fillPopover(popKind);
   tickCountdown();
 }
@@ -741,13 +786,21 @@ function renderDelivered() {
 /* ------------------------------- documents ------------------------------- */
 
 function docIcon(kind) {
-  return kind === 'docx' ? '📝' : kind === 'xlsx' ? '📊' : '📄';
+  if (kind === 'docx') return '📝';
+  if (kind === 'xlsx' || kind === 'csv') return '📊';
+  if (kind === 'txt' || kind === 'md') return '📃';
+  if (kind === 'json') return '🧾';
+  return '📄';
 }
 
 function docKindText(kind) {
   if (kind === 'docx') return t('docKindWord');
   if (kind === 'xlsx') return t('docKindExcel');
-  return t('docKindPdf');
+  if (kind === 'pdf') return t('docKindPdf');
+  if (kind === 'md') return t('docKindMd');
+  if (kind === 'csv') return t('docKindCsv');
+  if (kind === 'json') return t('docKindJson');
+  return t('docKindText');
 }
 
 function formatBytes(n) {
@@ -776,11 +829,15 @@ function docCard(doc) {
   title.textContent = doc.title || doc.name || 'Document';
   const meta = document.createElement('span');
   meta.className = 'doc-meta';
-  meta.textContent = `${docKindText(doc.kind)} · ${doc.name || ''} · ${formatBytes(doc.size)}`;
+  const upload = doc.source === 'uploaded';
+  const bits = [docKindText(doc.kind), doc.name || '', formatBytes(doc.size)];
+  if (upload) bits.push(t('docUploaded'));
+  else if (doc.chars) bits.push(`${doc.chars} chars`);
+  meta.textContent = bits.filter(Boolean).join(' · ');
   main.append(title, meta);
   const dl = document.createElement('span');
   dl.className = 'doc-dl';
-  dl.textContent = `⬇ ${t('docDownload')}`;
+  dl.textContent = upload ? `📎 ${t('docView')}` : `⬇ ${t('docDownload')}`;
   a.append(icon, main, dl);
   return a;
 }
@@ -810,6 +867,124 @@ function renderDocuments() {
     if (c) list.appendChild(c);
   }
   box.append(h, note, list);
+}
+
+/* ------------------------------ attachments ------------------------------ */
+
+const UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
+const UPLOAD_MAX_FILES = 3;
+
+async function uploadFile(file) {
+  const name = String((file && file.name) || '').trim();
+  if (!name) throw new HttpError(400, { error: t('uploadName'), code: 'upload_name' });
+  if (!file.size) throw new HttpError(400, { error: t('uploadEmpty'), code: 'upload_empty' });
+  if (file.size > UPLOAD_MAX_BYTES) throw new HttpError(413, { error: t('uploadTooLarge'), code: 'upload_too_large' });
+  let res;
+  try {
+    res = await fetch('/api/uploads', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) },
+      body: file,
+    });
+  } catch {
+    throw new HttpError(0, { error: t('networkError'), code: 'network' });
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok || !data || !data.upload) throw new HttpError(res.status, data || {});
+  return data.upload;
+}
+
+function attachmentChip(upload, { removable = true } = {}) {
+  const chip = document.createElement('span');
+  chip.className = 'attach-chip';
+  const icon = document.createElement('span');
+  icon.className = 'attach-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = docIcon(upload.kind);
+  chip.appendChild(icon);
+  const text = document.createElement('span');
+  text.className = 'attach-text';
+  const name = document.createElement('span');
+  name.className = 'attach-name';
+  name.textContent = upload.name || upload.title || 'document';
+  const meta = document.createElement('span');
+  meta.className = 'attach-meta';
+  meta.textContent = `${docKindText(upload.kind)} · ${formatBytes(upload.size)}`;
+  text.append(name, meta);
+  chip.appendChild(text);
+  if (removable) {
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'attach-remove';
+    x.disabled = busy;
+    x.setAttribute('aria-label', t('attachRemove', upload.name || upload.title || 'document'));
+    x.textContent = '✕';
+    x.addEventListener('click', () => {
+      pendingUploads = pendingUploads.filter((p) => p.id !== upload.id);
+      renderAttachments();
+      $('input').focus();
+      // The file was never sent: drop it on the server too so it does not sit in
+      // the Documents panel. A failed discard is harmless (it expires with the session).
+      fetch(`/api/documents/${encodeURIComponent(upload.id)}`, { method: 'DELETE', credentials: 'same-origin', cache: 'no-store' })
+        .then(() => refreshState())
+        .catch(() => {});
+    });
+    chip.appendChild(x);
+  }
+  return chip;
+}
+
+function renderAttachments() {
+  const box = $('attachments');
+  if (!box) return;
+  box.replaceChildren();
+  const show = pendingUploads.length > 0 || uploadingCount > 0;
+  box.hidden = !show;
+  if (!show) return;
+  for (const u of pendingUploads) box.appendChild(attachmentChip(u));
+  for (let i = 0; i < uploadingCount; i++) {
+    const chip = document.createElement('span');
+    chip.className = 'attach-chip uploading';
+    chip.setAttribute('role', 'status');
+    chip.setAttribute('aria-busy', 'true');
+    chip.textContent = `☕ ${t('attachUploading')}`;
+    box.appendChild(chip);
+  }
+}
+
+async function attachFiles(fileList) {
+  if (busy || care.active) return;
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    if (uploadingCount >= UPLOAD_MAX_FILES || pendingUploads.length + uploadingCount >= UPLOAD_MAX_FILES) {
+      pushError(new HttpError(400, { error: t('attachMax'), code: 'attach_max' }));
+      break;
+    }
+    uploadingCount += 1;
+    renderAttachments();
+    try {
+      const up = await uploadFile(file);
+      pendingUploads.push(up);
+      if (!opened) {
+        opened = true;
+        renderOpening();
+      }
+    } catch (err) {
+      pushError(err);
+    } finally {
+      uploadingCount -= 1;
+      renderAttachments();
+      if (typeof setComposerBusy === 'function') setComposerBusy(busy);
+    }
+  }
+  if (pendingUploads.length) $('input').focus();
 }
 
 /* -------------------------------- opening -------------------------------- */
@@ -873,7 +1048,17 @@ function bubble(cls, who, text) {
   return el;
 }
 
-const pushUser = (text) => bubble('user', 'You', text);
+const pushUser = (text, uploads = []) => {
+  const el = bubble('user', 'You', text);
+  if (Array.isArray(uploads) && uploads.length) {
+    const row = document.createElement('div');
+    row.className = 'msg-files';
+    for (const u of uploads) row.appendChild(attachmentChip(u, { removable: false }));
+    el.appendChild(row);
+    scrollMessages();
+  }
+  return el;
+};
 const pushReminder = (text, sub) => bubble('reminder', t('whoReminder'), sub ? `${text}\n${sub}` : text);
 
 function pushCocoa(text, toolEvents, meta = {}) {
@@ -985,6 +1170,9 @@ function chipFor(ev) {
     fail = !r.ok;
   } else if (ev.name === 'list_reminders') {
     label = t('chipList', r.count || 0);
+  } else if (ev.name === 'read_document') {
+    label = r.ok ? t('chipReadDoc') : t('chipReadDocFail');
+    fail = !r.ok;
   } else if (ev.name === 'make_document') {
     if (r.ok && r.document) {
       label = r.document.kind === 'xlsx' ? t('chipDocExcel') : r.document.kind === 'docx' ? t('chipDocWord') : t('chipDocPdf');
@@ -1023,6 +1211,10 @@ function pushError(err) {
 function setComposerBusy(on) {
   $('input').disabled = on;
   $('send').disabled = on;
+  const attach = $('attach');
+  if (attach) attach.disabled = on || uploadingCount > 0;
+  const fileInput = $('file-input');
+  if (fileInput) fileInput.disabled = on || uploadingCount > 0;
 }
 
 /* ------------------------------- chat flow ------------------------------- */
@@ -1033,14 +1225,23 @@ function historyForApi() {
 
 async function sendChat(text, { source = 'typed' } = {}) {
   if (busy || care.active) return { ok: false, code: 'busy_local' };
+  if (uploadingCount > 0) return { ok: false, code: 'uploading' };
   const clean = String(text || '').trim();
-  if (!clean) return { ok: false, code: 'empty' };
+  const attached = pendingUploads.slice();
+  if (!clean && !attached.length) return { ok: false, code: 'empty' };
+  const bubbleText = clean || t('attachedOnly');
+  const historyText = clean || t('uploadPrompt');
 
   busy = true;
   opened = true;
   setComposerBusy(true);
   renderOpening();
-  pushUser(clean);
+  pushUser(bubbleText, attached);
+  if (attached.length) {
+    // The attachments are in the message now: clear the composer row at once.
+    pendingUploads = pendingUploads.filter((p) => !attached.some((a) => a.id === p.id));
+    renderAttachments();
+  }
   const pending = pushPending(t('thinking'));
   const still = setTimeout(() => {
     if (pending.isConnected) {
@@ -1051,7 +1252,7 @@ async function sendChat(text, { source = 'typed' } = {}) {
 
   try {
     const sentHistory = historyForApi();
-    const data = await api('/api/chat', { method: 'POST', body: { text: clean, history: sentHistory, contextVersion: historyVersion } });
+    const data = await api('/api/chat', { method: 'POST', body: { text: clean, history: sentHistory, contextVersion: historyVersion, uploadIds: attached.map((u) => u.id) } });
     clearTimeout(still);
     pending.remove();
 
@@ -1062,7 +1263,7 @@ async function sendChat(text, { source = 'typed' } = {}) {
     if (forgot || staleHistory) newTranscript();
     const dropped = forgot || staleHistory;
     historyVersion = data.contextVersion || null;
-    if (!dropped) chatHistory.push({ role: 'user', content: clean });
+    if (!dropped) chatHistory.push({ role: 'user', content: historyText });
     let reply = String(data.reply || '');
     if (looksLikeJson(reply)) reply = t('genericReply');
     if (reply && !dropped) chatHistory.push({ role: 'assistant', content: reply });
@@ -1078,10 +1279,17 @@ async function sendChat(text, { source = 'typed' } = {}) {
   } catch (err) {
     clearTimeout(still);
     pending.remove();
+    if (attached.length) {
+      // The turn did not go through: put the files back so Try again keeps them.
+      const have = new Set(pendingUploads.map((p) => p.id));
+      pendingUploads = [...attached.filter((a) => !have.has(a.id)), ...pendingUploads].slice(0, UPLOAD_MAX_FILES);
+      renderAttachments();
+    }
     return presentChatError(err, clean, source);
   } finally {
     busy = false;
     setComposerBusy(false);
+    renderAttachments();
     renderOpening();
   }
 }
@@ -1198,9 +1406,31 @@ function bind() {
     e.preventDefault();
     const input = $('input');
     const text = input.value;
-    if (!text.trim() || busy) return;
+    if (busy) return;
+    if (!text.trim() && !pendingUploads.length) return;
+    if (uploadingCount > 0) return;
     input.value = '';
     sendChat(text, { source: 'typed' });
+  });
+
+  $('attach').addEventListener('click', () => {
+    if (!busy && uploadingCount === 0) $('file-input').click();
+  });
+  $('file-input').addEventListener('change', async (e) => {
+    const files = e.target.files;
+    await attachFiles(files);
+    e.target.value = '';
+  });
+  const composer = $('composer');
+  composer.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    composer.classList.add('dropping');
+  });
+  composer.addEventListener('dragleave', () => composer.classList.remove('dropping'));
+  composer.addEventListener('drop', (e) => {
+    e.preventDefault();
+    composer.classList.remove('dropping');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) attachFiles(e.dataTransfer.files);
   });
 
   $('patch-pop-close').addEventListener('click', closePopover);
