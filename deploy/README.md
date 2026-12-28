@@ -124,6 +124,16 @@ Same Sprite, same URL, same three connectors, same `http` service and automation
 
 **Rollback (PowerPoint only):** redeploy `46822b6` (uploads release, no `.pptx` builder or `.pptx` uploads) with step 2. Documents already made as `.pptx` stay downloadable (the download route serves any owned document by its stored MIME type); they simply are not listed under the older make tool. No data is deleted and `data/config.json` needs no change.
 
+## Releasing the Blender demo film (28 Dec 2026)
+
+No server code changed — only `demo/` (new `cocoa-demo.mp4` film, `cocoa-demo-preview.jpg`, `STORYBOARD.md`), `README.md` and the local-only `scripts/dev-mock-gateway.mjs` (it no longer doubles the full stop when it echoes a saved fact). Same Sprite, same URL, same connectors — **step 3 only**, `http` restarts with identical config and the database is untouched.
+
+1. **Git:** push `candidate/inside-out` → `main` (`galuh1300d/hackmas-cocoa`).
+2. **Push and restart:** `PATH="$HOME/.fly/bin:$PATH" ./deploy/03-push-and-serve.sh` — pushes `server.mjs`, `lib/`, `scripts/`, `public/`, `demo/`, `README.md`, then restarts `http`.
+3. **Verify:** `curl -sS https://cocoa-cambj.sprites.app/api/health` (`ok: true`, three connectors `connected`, no `render` key), `curl -sI https://cocoa-cambj.sprites.app/media/cocoa-demo.mp4` (`200`, `content-length: 44578312`, `accept-ranges: bytes`; `Range: bytes=0-1` → `206`), and the footer link `/media/cocoa-demo.mp4` on `/`.
+
+**Rollback:** redeploy `a65ecb9` with step 2 (restores the 55.8 s one-take `demo/cocoa-demo.mp4`). No data is touched.
+
 ## Checking it worked
 
 ```bash
