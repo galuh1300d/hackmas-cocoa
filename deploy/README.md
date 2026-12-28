@@ -134,6 +134,16 @@ No server code changed — only `demo/` (new `cocoa-demo.mp4` film, `cocoa-demo-
 
 **Rollback:** redeploy `a65ecb9` with step 2 (restores the 55.8 s one-take `demo/cocoa-demo.mp4`). No data is touched.
 
+## Nebius Token Factory mode (hackathon, 28 Dec 2026)
+
+No default behaviour changes: unless the Sprite's `data/config.json → llm` contains an entry with `"provider": "nebius"`, Cocoa keeps using Coarena → Groq through the Sprites gateway. To run the live Sprite in Nebius-only mode for the Nebius AI Builder Hackathon:
+
+1. **Push the code** from a checkout containing the Nebius provider (`server.mjs`, `lib/`, `scripts/`, `public/`, `README.md`, `demo/` — after `prep/nebius` is merged to `main`). Do **not** push `deploy/config.nebius.example.json` over the live `data/config.json`: it is only a shape example with placeholder connector ids. Keep the existing `connectors`, `ownerKey`, `voice`, `pinecone`, `box` and `limits` blocks and replace only the `llm` array with the single Nebius entry (see [README → Nebius Token Factory mode](../README.md#nebius-token-factory-mode-direct-inference)).
+2. **Register `http` with the key in its environment** (`-e NEBIUS_API_KEY=…`, never in `data/config.json` or git) and restart it. Re-running `deploy/03-push-and-serve.sh` rewrites the default two-provider `llm` list and replaces the `http` service definition **without** the key, so re-apply config + service registration after any run of that script.
+3. **Verify:** `curl -sS https://cocoa-cambj.sprites.app/api/health` → `provider.llm` has exactly one entry (`provider: "nebius"`, `connector: null`); after one chat turn, `provider.providers` lists the Nebius provider with `attempts`/`successes` increasing and `state: "last_call_ok"`.
+
+**Rollback:** restore the backed-up config and re-register `http` without `-e NEBIUS_API_KEY` (or simply re-run `deploy/03-push-and-serve.sh`), then restart `http`. No data or schema change.
+
 ## Checking it worked
 
 ```bash
