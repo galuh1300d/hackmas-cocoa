@@ -359,7 +359,12 @@ async function connectorStatus() {
     gateway: gw ? 'ok' : 'unreachable',
     gatewayError: error,
     connectors: result,
-    llm: (cfg.llm || []).map((p) => ({ name: p.name || p.model, model: p.model, connector: p.connector })),
+    llm: (cfg.llm || []).map((p) => ({
+      name: p.name || p.model,
+      model: p.model,
+      connector: p.connector || null,
+      provider: p.provider || (p.connector ? 'sprites_gateway' : null),
+    })),
   };
 }
 

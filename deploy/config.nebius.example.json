@@ -1,0 +1,16 @@
+{
+  "timezone": "Asia/Jakarta",
+  "ownerKey": "generate-a-long-random-string-for-the-owner-only-session",
+  "connectors": {
+    "coarena": { "id": "conn_zzzz", "provider": "custom_api", "label": "Coarena DeepSeek v4.1 Flash" },
+    "llm": { "id": "conn_xxxx", "provider": "custom_api", "label": "Groq gpt-oss-120b" },
+    "exa": { "id": "conn_yyyy", "provider": "exa", "label": "Exa search" }
+  },
+  "llm": [
+    {
+      "name": "Nebius Token Factory DeepSeek V4 Pro",
+      "provider": "nebius",
+      "model": "deepseek-ai/DeepSeek-V4-Pro"
+    }
+  ]
+}

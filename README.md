@@ -441,13 +441,13 @@ lib/limits.mjs                per-session + global quotas, chat concurrency/cool
 lib/status.mjs                last provider call outcome for /api/health
 lib/agent.mjs                 system prompt from this session's rows, tool loop, morning briefing
 lib/tools.mjs                 tool schemas + dispatcher (remember, forget, recall_memory, reminder, Exa, make_document, read_document, save_to_box, box_files, box_read)
-lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq)
+lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq); optional direct Nebius Token Factory provider
 lib/box.mjs                   Box archive via the Box connector (folder Cocoa, upload, list/search, download)
 lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
-scripts/test.mjs              76 unit/storage tests (node:test)
+scripts/test.mjs              78 unit/storage tests (node:test)
 scripts/e2e.mjs               end-to-end API checks against a running server (293 checks with mock payload inspection)
 public/                       the living-sweater UI + documents panel + paperclip uploads: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)
@@ -467,6 +467,29 @@ Everything is scripted in [`deploy/`](deploy/README.md):
 4. `deploy/04-automation.sh` — installs `morning-briefing` (`0 7 * * *`, `Asia/Jakarta`) and `reminder-heartbeat` (`*/5 * * * *`).
 
 The 27 Dec Inside Out revision went on top of the live Sprite with step 3 only: the existing `data/config.json` (connector ids, owner key), the SQLite database and the `deploy/04-automation.sh` schedulers stayed as they are. The later **documents + Coarena** revision uses steps 2 and 3: step 2 adds the `cocoa-coarena` connector without touching the existing two, step 3 pushes the new code and writes the two-provider `llm` list (Coarena primary, Groq fallback); the database schema gains a `documents` table on start. Details, checks and rollback in [`deploy/README.md`](deploy/README.md).
+
+### Nebius Token Factory variant (direct inference, optional)
+
+This build can also send Cocoa's hosted LLM inference **directly** to Nebius Token Factory — the requirement of the [Nebius AI Builder Hackathon](https://nebiusaibuilderhackathon.devpost.com/) ([rules](https://nebiusaibuilderhackathon.devpost.com/rules): a runtime call to the Token Factory inference API directly, not through a third-party router or provider). The default configuration is unchanged: unless an `llm` entry opts in with `"provider": "nebius"`, Cocoa keeps using Coarena (primary) and Groq (fallback) through the Sprites gateway.
+
+Add a direct provider entry to `data/config.json → llm` (see [`deploy/config.nebius.example.json`](deploy/config.nebius.example.json)):
+
+```json
+"llm": [
+  {
+    "name": "Nebius Token Factory DeepSeek V4 Pro",
+    "provider": "nebius",
+    "model": "deepseek-ai/DeepSeek-V4-Pro"
+  }
+]
+```
+
+* `lib/llm.mjs` then posts `{model, messages, tools, tool_choice, max_tokens, temperature}` straight to `https://api.tokenfactory.nebius.com/v1/chat/completions` with `Authorization: Bearer $NEBIUS_API_KEY`. No connector or gateway sits in between. Token Factory's API is OpenAI-compatible with function calling, so the agent loop and all tools work unchanged.
+* The API key is read from the Sprite's **environment** (`NEBIUS_API_KEY` by default; a provider may name another variable with `"apiKeyEnv"`). It is never stored in `data/config.json` or committed. Optional `"baseUrl"` (or `NEBIUS_API_BASE`) overrides the endpoint, e.g. a regional URL `https://api.tokenfactory.eu-south1.nebius.com/v1` from the Token Factory docs.
+* The provider list stays ordered failover: if Nebius fails (or the key is missing), the next entry is tried. For a strict hackathon submission keep **only** the Nebius entry — no Coarena/Groq fallback — so every runtime LLM call goes to Token Factory. Other services (Exa search, Pinecone memory, Deepgram/Groq voice) are integrations/tools around that core LLM.
+* Give the `http` service the key as an environment variable when registering it (`fly sprites services register ... -e NEBIUS_API_KEY=…`, or `-f service.json`; see `fly sprites services register --help`), then restart the service. Free $25 Token Factory credits come from the [Nebius Builder Program](https://dev.nebius.com/builders) (approval can take up to 2 business days).
+* Model ids come from the live catalog at https://tokenfactory.nebius.com/models (the cookbook lists `deepseek-ai/DeepSeek-V4-Pro`, `moonshotai/Kimi-K3.1-Pro`, `Qwen/Qwen3.5-397B-A17B` and others). `/api/health` lists each provider with `provider: "nebius"` and shows its attempt counters under `provider.providers`.
+* Covered by three cases in two unit tests (direct call with the env key, tools payload kept; a Token Factory 429 fails over; a missing key never calls the network): `node --no-warnings --test scripts/test.mjs` → **78/78** on 28 Dec 2026.
 
 ## Hack-mas submission
 

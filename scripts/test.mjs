@@ -1140,6 +1140,146 @@ test('llm: providers are tried in config order — a Coarena error fails over to
   }
 });
 
+test('llm: Nebius direct provider calls Token Factory with the env key (tools kept) and fails over on error', async () => {
+  const http = await import('node:http');
+  const { chatCompletion } = await import('../lib/llm.mjs');
+  const { NEBIUS_API_BASE } = await import('../lib/config.mjs');
+  const status = await import('../lib/status.mjs');
+  assert.equal(NEBIUS_API_BASE, 'https://api.tokenfactory.nebius.com/v1');
+  const seen = [];
+  let nebiusMode = 'ok';
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    seen.push({
+      url: req.url,
+      auth: req.headers.authorization || null,
+      model: body.model,
+      hasTools: Array.isArray(body.tools) && body.tools.length > 0,
+      toolChoice: body.tool_choice,
+      maxTokens: body.max_tokens,
+    });
+    res.setHeader('content-type', 'application/json');
+    if (req.url.startsWith('/nebius/')) {
+      if (nebiusMode === 'down') {
+        res.statusCode = 429;
+        return res.end(JSON.stringify({ error: { message: 'quota exceeded' } }));
+      }
+      return res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'from nebius',
+                tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'remember', arguments: '{"fact":"x"}' } }],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        })
+      );
+    }
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'from fallback' }, finish_reason: 'stop' }] }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const configFile = path.join(TMP, 'config.json');
+  const original = fs.readFileSync(configFile, 'utf8');
+  const prevKey = process.env.NEBIUS_API_KEY;
+  process.env.NEBIUS_API_KEY = 'test-nebius-key';
+  try {
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        connectors: { llm: { id: 'conn_groq', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/groq` } },
+        llm: [
+          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4-Pro', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
+          { name: 'Groq gpt', connector: 'llm', model: 'openai/gpt-oss-120b' },
+        ],
+      })
+    );
+    status.resetProviderStatus();
+    const tools = [{ type: 'function', function: { name: 'remember', parameters: {} } }];
+    const out = await chatCompletion({ messages: [{ role: 'user', content: 'hi' }], tools });
+    assert.equal(out.provider, 'Nebius Token Factory');
+    assert.equal(out.message.content, 'from nebius');
+    assert.equal(out.message.tool_calls[0].function.name, 'remember');
+    assert.equal(out.usage.total_tokens, 7);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, '/nebius/v1/chat/completions');
+    assert.equal(seen[0].auth, 'Bearer test-nebius-key');
+    assert.equal(seen[0].model, 'deepseek-ai/DeepSeek-V4-Pro');
+    assert.equal(seen[0].hasTools, true);
+    assert.equal(seen[0].toolChoice, 'auto');
+    assert.equal(seen[0].maxTokens, 2048);
+
+    // A Token Factory error fails over to the next provider in the same list.
+    nebiusMode = 'down';
+    seen.length = 0;
+    const out2 = await chatCompletion({ messages: [{ role: 'user', content: 'hi again' }] });
+    assert.equal(out2.provider, 'Groq gpt');
+    assert.equal(out2.message.content, 'from fallback');
+    assert.deepEqual(seen.map((s) => s.url), ['/nebius/v1/chat/completions', '/groq/chat/completions']);
+    const prov = Object.fromEntries(status.providerStatus().map((p) => [p.name, p]));
+    assert.equal(prov['Nebius Token Factory'].attempts, 2);
+    assert.equal(prov['Nebius Token Factory'].failures, 1);
+    assert.match(prov['Nebius Token Factory'].lastError, /HTTP 429/);
+    assert.equal(prov['Groq gpt'].successes, 1);
+  } finally {
+    if (prevKey === undefined) delete process.env.NEBIUS_API_KEY;
+    else process.env.NEBIUS_API_KEY = prevKey;
+    fs.writeFileSync(configFile, original);
+    status.resetProviderStatus();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('llm: a Nebius provider without its env key is skipped (no network) and fails over', async () => {
+  const http = await import('node:http');
+  const { chatCompletion } = await import('../lib/llm.mjs');
+  const status = await import('../lib/status.mjs');
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    for await (const _ of req) void _;
+    seen.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'fallback answered' }, finish_reason: 'stop' }] }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const configFile = path.join(TMP, 'config.json');
+  const original = fs.readFileSync(configFile, 'utf8');
+  const prevKey = process.env.NEBIUS_API_KEY;
+  delete process.env.NEBIUS_API_KEY;
+  try {
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        connectors: { llm: { id: 'conn_fallback', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/fallback` } },
+        llm: [
+          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4-Pro', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
+          { name: 'Fallback', connector: 'llm', model: 'fallback-model' },
+        ],
+      })
+    );
+    status.resetProviderStatus();
+    const out = await chatCompletion({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(out.provider, 'Fallback');
+    assert.deepEqual(seen, ['/fallback/chat/completions'], 'the Nebius endpoint was never called without a key');
+    const nebius = status.providerStatus().find((p) => p.name === 'Nebius Token Factory');
+    assert.equal(nebius.failures, 1);
+    assert.match(nebius.lastError, /NEBIUS_API_KEY belum diatur/);
+  } finally {
+    if (prevKey !== undefined) process.env.NEBIUS_API_KEY = prevKey;
+    fs.writeFileSync(configFile, original);
+    status.resetProviderStatus();
+    await new Promise((r) => server.close(r));
+  }
+});
+
 /* ------------------------------ uploads: extract ------------------------------ */
 
 test('extract: classifyUpload sniffs extensions, magic bytes and names; rejects unknown and disguised types', async () => {
