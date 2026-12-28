@@ -78,7 +78,10 @@ function scriptCompletion(body) {
     const parts = [];
     for (const r of results) {
       if (!r) continue;
-      if (r.saved && r.ok) parts.push(id ? `Sudah kucatat di memoriku: ${r.saved.text}.` : `Got it — I'll remember that: ${r.saved.text}.`);
+      if (r.saved && r.ok) {
+        const fact = String(r.saved.text || '').replace(/\.+\s*$/, '');
+        parts.push(id ? `Sudah kucatat di memoriku: ${fact}.` : `Got it — I'll remember that: ${fact}.`);
+      }
       if (r.reminder && r.ok) {
         parts.push(
           id
