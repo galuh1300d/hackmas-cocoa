@@ -1196,7 +1196,7 @@ test('llm: Nebius direct provider calls Token Factory with the env key (tools ke
       JSON.stringify({
         connectors: { llm: { id: 'conn_groq', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/groq` } },
         llm: [
-          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4-Pro', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
+          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
           { name: 'Groq gpt', connector: 'llm', model: 'openai/gpt-oss-120b' },
         ],
       })
@@ -1211,7 +1211,7 @@ test('llm: Nebius direct provider calls Token Factory with the env key (tools ke
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, '/nebius/v1/chat/completions');
     assert.equal(seen[0].auth, 'Bearer test-nebius-key');
-    assert.equal(seen[0].model, 'deepseek-ai/DeepSeek-V4-Pro');
+    assert.equal(seen[0].model, 'deepseek-ai/DeepSeek-V4.1-Flash-1017');
     assert.equal(seen[0].hasTools, true);
     assert.equal(seen[0].toolChoice, 'auto');
     assert.equal(seen[0].maxTokens, 2048);
@@ -1260,7 +1260,7 @@ test('llm: a Nebius provider without its env key is skipped (no network) and fai
       JSON.stringify({
         connectors: { llm: { id: 'conn_fallback', provider: 'custom_api', base_url: `http://127.0.0.1:${port}/fallback` } },
         llm: [
-          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4-Pro', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
+          { name: 'Nebius Token Factory', provider: 'nebius', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', baseUrl: `http://127.0.0.1:${port}/nebius/v1` },
           { name: 'Fallback', connector: 'llm', model: 'fallback-model' },
         ],
       })

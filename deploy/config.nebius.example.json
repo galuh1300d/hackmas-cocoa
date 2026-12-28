@@ -8,9 +8,9 @@
   },
   "llm": [
     {
-      "name": "Nebius Token Factory DeepSeek V4 Pro",
+      "name": "Nebius Token Factory DeepSeek V4.1 Flash",
       "provider": "nebius",
-      "model": "deepseek-ai/DeepSeek-V4-Pro"
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     }
   ]
 }

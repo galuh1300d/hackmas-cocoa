@@ -111,7 +111,7 @@ Legend: ☑ done · ◐ partly done / needs owner · ☐ owner-only pending.
 | Time | Voice-over (English) | On-screen action / proof |
 | --- | --- | --- |
 | 0:00–0:12 | "Hi, this is Cocoa — a cozy personal agent that runs entirely on a Fly.io Sprite. She remembers what you tell her, shows those memories on a living sweater, and forgets on request. And every language-model call goes directly to Nebius Token Factory — no router, no proxy." | Title card over the live https://cocoa-cambj.sprites.app landing page. Lower-third: *Cocoa — Inside Out · Nebius AI Builder Hackathon*. |
-| 0:12–0:32 | "Here's the proof. Cocoa's `/api/health` endpoint lists exactly one LLM provider: provider `nebius`, model `deepseek-ai/DeepSeek-V4-Pro`, connector `null` — that means the request goes straight from the server to Token Factory's OpenAI-compatible chat-completions endpoint, authenticated with a bearer key kept in the Sprite's environment." | Switch to a browser tab showing `https://cocoa-cambj.sprites.app/api/health` (pretty-printed). Zoom on `"llm"` array (one entry, `provider: "nebius"`, `connector: null`). **Do not show the key.** |
+| 0:12–0:32 | "Here's the proof. Cocoa's `/api/health` endpoint lists exactly one LLM provider: provider `nebius`, model `deepseek-ai/DeepSeek-V4.1-Flash-1017`, connector `null` — that means the request goes straight from the server to Token Factory's OpenAI-compatible chat-completions endpoint, authenticated with a bearer key kept in the Sprite's environment." | Switch to a browser tab showing `https://cocoa-cambj.sprites.app/api/health` (pretty-printed). Zoom on `"llm"` array (one entry, `provider: "nebius"`, `connector: null`). **Do not show the key.** |
 | 0:32–1:05 | "Let's use her. I'll tell Cocoa to remember something and set a reminder in twenty seconds." *(type)* "Remember I like cinnamon in my hot cocoa. In twenty seconds, remind me to stir it." | Live chat on the Sprite. Send the prompt. Reply appears; memory tool saves the cinnamon fact; cinnamon stick and band appear on the sweater; a bell with a 20-second countdown appears. |
 | 1:05–1:30 | "Now turn the sweater inside out. The care label is the memory store — straight from SQLite on the Sprite. Pull the pink thread to forget the cinnamon. She checks fresh server state and deletes that one memory — but the reminder she knitted beside it still rings. Forgot the cinnamon, kept the promise." | Click **Turn inside out** → care label shows the memory and reminder. Wait for the bell/reminder toast (or a labelled "20-second reminder, time-lapse" cut). Pull the thread → memory gone, bell/reminder intact. |
 | 1:30–2:00 | "Cocoa writes real files too — no npm packages, just JavaScript on her Sprite. Let's ask for a three-slide PowerPoint about Indonesian coffee and save it to my Box." | Type and send the prompt. Show the tool activity and the `.pptx` card (**3 slides**, download link) plus **Box · saved** chip. Open/download the deck to show a real file (optional quick slide preview). All of this is tool calling on the Token Factory model. |
@@ -153,9 +153,10 @@ These steps were **not** performed by the agent: they create credentials/account
    ```bash
    curl -sS https://api.tokenfactory.nebius.com/v1/chat/completions \
      -H "Authorization: Bearer $NEBIUS_API_KEY" -H "Content-Type: application/json" \
-     -d '{"model":"deepseek-ai/DeepSeek-V4-Pro","messages":[{"role":"user","content":"ping"}]}'
+     -d '{"model":"deepseek-ai/DeepSeek-V4.1-Flash-1017","messages":[{"role":"user","content":"ping"}]}'
    ```
    Confirm the model id in https://tokenfactory.nebius.com/models and adjust `model` if needed.
+   **Model choice (cheap default):** the config uses `deepseek-ai/DeepSeek-V4.1-Flash-1017` — the same V4.1 Flash family Cocoa already uses as its primary through Coarena, $0.30 / $1.20 per 1M input / output tokens (1M context, tool calling). The `1214` update is DeepSeek's own API release and was not listed on Nebius' catalog on 28 Dec 2026; check the catalog before switching. Cheaper tool-capable options on the same catalog: `zai-org/GLM-5.3-Flash` ($0.15 / $0.50), `openai/gpt-oss-120b` ($0.15 / $0.60, already Cocoa's Groq fallback model), `MiniMaxAI/MiniMax-M3.1-Flash` ($0.15 / $0.60). With $25 of Builder credits the demo run costs cents.
 2. **Push the new code to the Sprite** (from the merged checkout; this does not change config or data):
    ```bash
    fly sprites file push -s cocoa -p server.mjs package.json README.md LICENSE /home/sprite/cocoa/
@@ -165,7 +166,7 @@ These steps were **not** performed by the agent: they create credentials/account
    ```bash
    fly sprites file pull -s cocoa /home/sprite/cocoa/data/config.json ./cocoa-config.backup.json
    cp ./cocoa-config.backup.json ./cocoa-config.json
-   # edit ./cocoa-config.json → "llm": [{ "name": "Nebius Token Factory DeepSeek V4 Pro", "provider": "nebius", "model": "deepseek-ai/DeepSeek-V4-Pro" }]
+   # edit ./cocoa-config.json → "llm": [{ "name": "Nebius Token Factory DeepSeek V4.1 Flash", "provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017" }]
    fly sprites file push -s cocoa -p ./cocoa-config.json /home/sprite/cocoa/data/config.json
    ```
    Do **not** push `deploy/config.nebius.example.json` as-is: it has placeholder connector ids and lacks the owner key/other blocks.

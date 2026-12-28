@@ -485,9 +485,9 @@ Cocoa's default configuration is unchanged: unless an `llm` entry opts in with `
 ```json
 "llm": [
   {
-    "name": "Nebius Token Factory DeepSeek V4 Pro",
+    "name": "Nebius Token Factory DeepSeek V4.1 Flash",
     "provider": "nebius",
-    "model": "deepseek-ai/DeepSeek-V4-Pro"
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   }
 ]
 ```
@@ -511,7 +511,7 @@ Or use `-f service.json`; see `fly sprites services register --help`. Note that 
 * `lib/llm.mjs` posts `{model, messages, tools, tool_choice, max_tokens, temperature}` straight to `https://api.tokenfactory.nebius.com/v1/chat/completions` with `Authorization: Bearer $NEBIUS_API_KEY`. Token Factory's API is OpenAI-compatible with function calling, so the agent loop and all tools work unchanged.
 * Optional `"baseUrl"` (or `NEBIUS_API_BASE`) overrides the endpoint, e.g. a regional URL `https://api.tokenfactory.eu-south1.nebius.com/v1`. Requests use an `AbortController` timeout (504 on timeout), pass Token Factory HTTP statuses through, and return 503 **without any network call** when the key is missing.
 * If the list has more than one entry, failover stays ordered: a Nebius error or missing key moves to the next provider. For a strict hackathon submission keep **only** the Nebius entry, so every runtime LLM call goes to Token Factory.
-* Model ids come from the live catalog at https://tokenfactory.nebius.com/models (for example `deepseek-ai/DeepSeek-V4-Pro`, `moonshotai/Kimi-K3.1-Pro`, `Qwen/Qwen3.5-397B-A17B`). `/api/health` lists each provider with `provider: "nebius"` (`connector: null`) and shows its attempt counters under `provider.providers`.
+* Model ids come from the live catalog at https://tokenfactory.nebius.com/models (for example `deepseek-ai/DeepSeek-V4.1-Flash-1017` — the default here, `openai/gpt-oss-120b` or `zai-org/GLM-5.3-Flash` for cheaper options, `moonshotai/Kimi-K3.1-Pro` for a larger one). `/api/health` lists each provider with `provider: "nebius"` (`connector: null`) and shows its attempt counters under `provider.providers`.
 
 **Tests**
 
