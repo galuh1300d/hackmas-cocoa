@@ -2,7 +2,13 @@
 
 **My AI has a loose thread.** Cocoa lives on her own Fly.io Sprite and wears what she remembers on a gloriously tacky Christmas sweater; turn it inside out, pull one thread, and she forgets one fact while the reminder she knitted beside it still rings. *Forgot the cinnamon. Kept the promise.*
 
-**Live demo:** https://cocoa-cambj.sprites.app · **Code:** https://github.com/galuh1300d/hackmas-cocoa (MIT) · **Videos:** [83.8 s voice take on the live Sprite](demo/cocoa-voice-take.mp4) · [44.2 s Blender short film](demo/cocoa-demo.mp4)
+**Live demo:** https://cocoa-cambj.sprites.app · **Code:** https://github.com/galuh1300d/hackmas-cocoa (MIT)
+
+**Film — *Cocoa — Inside Out* (39.2 s, 1280×720, English captions, one real-time take recorded on the live Sprite):** [**watch `cocoa-inside-out.mp4`**](demo/cocoa-inside-out.mp4) · [poster](demo/cocoa-inside-out-preview.jpg)
+
+[![Watch the 39.2 s live film: inside the care label, one remembered fact and a reminder still set](demo/cocoa-inside-out-preview.jpg)](demo/cocoa-inside-out.mp4)
+
+**Bonus videos:** [44.2 s Blender short film](demo/cocoa-demo.mp4) · [83.8 s voice take on the live Sprite](demo/cocoa-voice-take.mp4)
 
 <img src="demo/knitted.jpg" width="440" alt="Cocoa's outside after Knit: a tacky Christmas sweater with mismatched candy-stripe sleeves, blinking lights, pompoms, a swaying fringe, a mug face, a CINNAMON band and a counting-down bell">
 
@@ -37,7 +43,7 @@ One **Fly.io Sprite** (`cocoa`) runs the zero-dependency Node server, agent loop
 * **Not a backup.** Facts, reminders, documents and patches live in SQLite on one Sprite's disk — safe across restarts, not across disk loss.
 * **Files:** DOCX / XLSX / PDF / PPTX built on the Sprite; uploads only `.docx/.xlsx/.pptx/.pdf/.md/.txt/.csv/.json`, ≤ 4 MB, 3 per message. ≤ 20 documents/day per session (80 global), newest 24 kept, 12 MB per session.
 * **Voice** is one clip at a time (≤ 2 MB, mic permission, not streaming). **Pinecone recall** is best effort; **Box** is the owner's archive — guests only see files their own session saved.
-* **Tested, not assumed:** unit **81 / 81**, local e2e **310 passed, 0 failed** (29 Dec 2026, local server + mock gateway); live-Sprite runs in the log are from the 27 Dec builds. Log and gaps: [docs/testing.md](docs/testing.md).
+* **Tested, not assumed:** unit **81 / 81**, local e2e **313 passed, 0 failed** (29 Dec 2026, local server + mock gateway); the film was recorded on the live Sprite the same day. Log and gaps: [docs/testing.md](docs/testing.md).
 
 ## Technical details
 
@@ -45,7 +51,7 @@ One **Fly.io Sprite** (`cocoa`) runs the zero-dependency Node server, agent loop
 * **[docs/testing.md](docs/testing.md)** — every test run that actually happened, with numbers and known gaps.
 * **[deploy/README.md](deploy/README.md)** — deploy scripts, upgrade notes, rollback and how to check it worked.
 * **[docs/nebius-submission.md](docs/nebius-submission.md)** — separate Nebius AI Builder Hackathon draft and rules checklist.
-* **[demo/STORYBOARD.md](demo/STORYBOARD.md)** — shot lists and captions for both videos.
+* **[demo/STORYBOARD.md](demo/STORYBOARD.md)** — measured timeline and captions for the live film, plus the Blender bonus and the voice take.
 
 ## Hack-mas submission
 
@@ -56,7 +62,7 @@ Submitted through the official Hack-mas form on **26 December 2026, 22:47 WIB** 
 * **What it does:** a personal agent on her own Fly.io Sprite who remembers facts on her disk and wears them on a tacky Christmas sweater; turned inside out, the care label is the memory store, and pulling a thread makes her forget one fact while the reminder still rings. She searches with Exa, writes real documents, listens and speaks, recalls with Pinecone and archives to Box.
 * **Sprites connectors used (six):** `cocoa-coarena`, `cocoa-llm`, `cocoa-exa`, `deepgram`, `pinecone`, `box`.
 * **Code:** https://github.com/galuh1300d/hackmas-cocoa
-* **Demo:** https://cocoa-cambj.sprites.app — videos: [voice take](demo/cocoa-voice-take.mp4) (83.8 s, live Sprite) · [Blender short film](demo/cocoa-demo.mp4) (44.2 s)
+* **Demo:** https://cocoa-cambj.sprites.app — film: [Cocoa — Inside Out](demo/cocoa-inside-out.mp4) (39.2 s, live Sprite) · bonus: [Blender short film](demo/cocoa-demo.mp4) (44.2 s) · [voice take](demo/cocoa-voice-take.mp4) (83.8 s, live Sprite)
 * **Share post:** https://x.com/galuh1300d/status/2136850619835277635 (tagged [@flydotio](https://x.com/flydotio) on X)
 
 The initial 26 December submission (Indonesian UI, JSON-file store, 53 s video) is preserved at commit [`b149c1c`](https://github.com/galuh1300d/hackmas-cocoa/commit/b149c1c).

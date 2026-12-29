@@ -1,4 +1,49 @@
-# Cocoa — Inside Out demo video — storyboard
+# Cocoa — Inside Out demo videos — storyboard
+
+## Live film (primary demo) — `cocoa-inside-out.mp4`
+
+**File:** [`cocoa-inside-out.mp4`](cocoa-inside-out.mp4) · 1280×720 · H.264 High@4.0 · yuv420p (BT.709, limited range) · 30 fps · **39.2 s** · 1,176 frames (1,080 live + 96 end card) · 3,141,414 bytes (3.0 MB, under 10 MB) · no audio track · English captions, pointer and end card burned in · `+faststart` (moov before mdat)
+
+**What is real:** everything inside the page is a screen recording of **https://cocoa-cambj.sprites.app** — the live Fly.io Sprite with its real connectors, not a mock and not a local build. One fresh guest session (English UI) in a real headless Chromium (Brave 159 via Playwright, 1280×720) was driven with real mouse clicks and a real drag, while CDP `Page.startScreencast` captured 1,099 JPEG frames of the page (browser tab, no device frame). The run started at **11:34:57.890 WIB, 29 Dec 2026** (T0 = 04:34:57.890Z). No UI pixels, values or states were synthesized, and there are **no cuts inside the live take**: every action and every second of waiting is real time. The bell is the Sprite's own heartbeat delivering a real reminder; the reply, the care label and the countdown are what the live page drew in that session.
+
+**What was added in post:** ten transparent caption plates (rendered from HTML in headless Chromium, because this ffmpeg has no `drawtext`), a pointer arrow and three short click rings drawn from the recorded pointer telemetry (115 keyframes; the pointer path and the three clicks are real), and a 3.2 s end card. Captions are switched on 30 fps ticks; the live UI underneath is untouched.
+
+**How it was sampled and encoded:** each 30 fps output tick (36.0 s = 1,080 ticks) uses the **latest real screencast frame captured at or before that tick** — 21 ticks held the previous frame, nothing is interpolated and no section is sped up. 96 end-card frames follow. Captions were composited per caption interval with ffmpeg `overlay`, encoded with `libx264 -preset medium -crf 23 -profile:v high -level 4.0 -pix_fmt yuv420p` (+ BT.709 tags, `-g 60`, `-movflags +faststart`) and joined by stream copy. `ffprobe`: 39.200000 s, 1,176 frames, 30/1 fps, H.264 High@4.0, 1280×720, yuv420p, 648 kbps, 3,141,414 bytes, no audio stream. Poster: [`cocoa-inside-out-preview.jpg`](cocoa-inside-out-preview.jpg) (frame at 13.4 s).
+
+| Time (s) | Live page / caption | What actually happens (measured in the run) |
+| --- | --- | --- |
+| 0.0–3.54 | **My AI has a loose thread.** · *Live: `cocoa-cambj.sprites.app` — a real Fly.io Sprite.* | Live page loaded as a fresh guest; idle tacky sweater and the two demo buttons. Frame 40 was the ready frame at T0. |
+| 3.54–6.90 | **Press Knit my first reminder.** · *One real turn: remember + set_reminder.* | Click on Knit at **4.16 s**; buttons go busy, `Knitting…`, then `Cocoa is thinking…` while the real Coarena turn runs. |
+| 6.90–10.47 | **Cocoa knits it onto her sweater.** · *New pompom, new bulb — and a real bell is counting down.* | Reply arrives at **6.87 s**: “Cinnamon: noted — that's one more warm-brown pompom on the sweater, and honestly the best-smelling one. Reminder set for 11:35:23 UTC+7 (about 20 seconds) — stir it! 🥄” with chips `remembered` and `reminder set`. The cinnamon stick, CINNAMON band and bell with countdown (0:19…0:18) appear. |
+| 10.47–12.74 | **Turn her inside out.** · *The care label is the real store.* | Click on `Turn inside out` at **10.47 s**; at **11.97 s** the page reads `Inside my sweater`: care label `01 MEMORY`, “Likes cinnamon in their cocoa.”, `REMINDER · Stir your cocoa · Still set`, pink thread. |
+| 12.74–15.57 | **Drag the pink ball to the arrow.** · *One thread = one saved fact.* | Pointer grabs the pink spool at **12.74 s**, drags down and releases on the arrow at **14.56 s**; at **15.53 s**: “One thread gone. Bell intact.” · “Forgot the cinnamon. Kept the promise.” · `00 MEMORIES`, `1 PENDING`, reminder still `Still set`. |
+| 15.57–19.50 | **“One thread gone. Bell intact.”** · *Forgot the cinnamon. Kept the promise.* | Holding on the care label after the pull: memory gone, bell still pending. |
+| 19.50–26.42 | **The real wait — no time-lapse.** · *Cocoa said 20 seconds. Watch the countdown.* | Real waiting on the care label. Countdown reaches `0:01`; the reply had scheduled the reminder for **11:35:23.857 WIB** (T0 + 25.97 s). Nothing is accelerated. |
+| 26.42–30.52 | **Due now — waiting for her heartbeat.** · *It checks every 15 s awake, every 5 min asleep.* | Countdown disappears at **26.42 s**; the page shows `Due now — waiting for Cocoa's heartbeat to deliver it…`. The Sprite records `firedAt` **11:35:27.712 WIB** (T0 + 29.82 s), **3.855 s after due**. |
+| 30.52–32.27 | **Delivered 3.9 s late — for real.** · *11:35:23 → 11:35:27 WIB* | The open tab flips to `✓ Delivered` and “Delivered to your inbox…” at **30.53 s** (T0 + 30.527 s; the page learns on its next poll, ~0.7 s after `firedAt`). That is 3.9 s after the scheduled time by the Sprite's own timestamps. |
+| 32.27–36.00 | **Back in chat: Stir your cocoa.** · *Reminder kept. The pulled memory stays out.* | Click on `Back to chat` at **32.12 s**; chat returns at **32.24 s** with the reminder bubble “Stir your cocoa · Scheduled for Tue 29 Dec, 11:35:23 UTC+7 · Arrived in inbox Tue 29 Dec, 11:35:27 UTC+7” and a sweater with no cinnamon memory. Live recording ends at 36.0 s. |
+| 36.00–39.20 | End card (3.2 s) | **Cocoa — Inside Out** · “The sweater that remembers you — and forgets on command.” · `cocoa-cambj.sprites.app` · chips: Fly.io Sprite · SQLite on disk · 6 Sprite connectors · EN / ID · **“Runs on a Fly.io Sprite. Keys stay in Fly.”** · “Recorded live on 29 Dec 2026 — one real guest session, no mock gateway. Built for Hack-mas 2026.” |
+
+**Caption tick table** (ticks at 30 fps; `captions.json` → rendered). Every caption has a second line in smaller type; the words in the table above are those exact lines.
+
+| id | in (s) | out (s) | frames | main line | sub line |
+| --- | --- | --- | --- | --- | --- |
+| c1 | 0.000 | 3.539 | 0–106 | My AI has a loose thread. | Live: cocoa-cambj.sprites.app — a real Fly.io Sprite. |
+| c2 | 3.539 | 6.900 | 107–206 | Press Knit my first reminder. | One real turn: remember + set_reminder. |
+| c3 | 6.900 | 10.472 | 207–314 | Cocoa knits it onto her sweater. | New pompom, new bulb — and a real bell is counting down. |
+| c4 | 10.472 | 12.740 | 315–382 | Turn her inside out. | The care label is the real store. |
+| c5 | 12.740 | 15.566 | 383–466 | Drag the pink ball to the arrow. | One thread = one saved fact. |
+| c6 | 15.566 | 19.500 | 467–584 | “One thread gone. Bell intact.” | Forgot the cinnamon. Kept the promise. |
+| c7 | 19.500 | 26.416 | 585–792 | The real wait — no time-lapse. | Cocoa said 20 seconds. Watch the countdown. |
+| c8 | 26.416 | 30.515 | 793–915 | Due now — waiting for her heartbeat. | It checks every 15 s awake, every 5 min asleep. |
+| c9 | 30.515 | 32.267 | 916–967 | Delivered 3.9 s late — for real. | 11:35:23 → 11:35:27 WIB |
+| c10 | 32.267 | 36.000 | 968–1079 | Back in chat: Stir your cocoa. | Reminder kept. The pulled memory stays out. |
+
+**Notes and honest limits:** this is a real guest session on the live Sprite, so provider latency varies; the numbers above are from this take only. Captions are English; the film has no audio track. The end card (3.2 s) is the only non-live footage, and the pointer arrow/rings/captions are the only overlays. The earlier scratch renders (26 MB, unfinished) and an `ultrafast` probe are not shipped.
+
+---
+
+## Blender short film (bonus) — `cocoa-demo.mp4`
 
 **File:** [`cocoa-demo.mp4`](cocoa-demo.mp4) · 1080×1920 (9:16 vertical) · H.264 High · 30 fps · **44.2 s** · 1,326 frames · AAC stereo 48 kHz · Indonesian voice-over, Indonesian captions burned in
 
@@ -26,7 +71,7 @@
 
 ---
 
-# Voice take — `cocoa-voice-take.mp4`
+## Voice take — `cocoa-voice-take.mp4`
 
 **File:** [`cocoa-voice-take.mp4`](cocoa-voice-take.mp4) · 1280×924 · H.264 + AAC · 12 fps · **83.8 s** · 1005 frames (935 UI frames + 2.7 s title + 3.2 s outro) · English captions burned in
 

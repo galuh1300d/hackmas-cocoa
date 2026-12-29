@@ -146,6 +146,14 @@ async function main() {
   check('GET /media with Range → 206 with 2 bytes', mGet.status === 206 && mGet.headers.get('content-range') === `bytes 0-1/${mHeadLen}` && mGetBuf.length === 2, `status=${mGet.status} range=${mGet.headers.get('content-range')} bytes=${mGetBuf.length}`);
   const mHeadRange = await fetch(`${BASE}/media/cocoa-demo.mp4`, { method: 'HEAD', headers: { range: 'bytes=0-1' } });
   check('HEAD /media with Range → 206, same content-range, empty body', mHeadRange.status === 206 && mHeadRange.headers.get('content-range') === mGet.headers.get('content-range') && mHeadRange.headers.get('content-length') === '2' && (await mHeadRange.arrayBuffer()).byteLength === 0, `status=${mHeadRange.status} range=${mHeadRange.headers.get('content-range')}`);
+  // Primary demo film: recorded on the live Sprite, 30–40 s, silent, English captions, under 10 MB.
+  const filmHead = await fetch(`${BASE}/media/cocoa-inside-out.mp4`, { method: 'HEAD' });
+  const filmLen = Number(filmHead.headers.get('content-length'));
+  const filmGet = await fetch(`${BASE}/media/cocoa-inside-out.mp4`, { headers: { range: 'bytes=0-15' } });
+  const filmBuf = Buffer.from(await filmGet.arrayBuffer());
+  check('HEAD /media/cocoa-inside-out.mp4 → 200, video/mp4, range-capable, under 10 MB, empty body', filmHead.status === 200 && filmHead.headers.get('content-type') === 'video/mp4' && filmHead.headers.get('accept-ranges') === 'bytes' && filmLen > 1_000_000 && filmLen < 10_000_000 && (await filmHead.arrayBuffer()).byteLength === 0, `status=${filmHead.status} len=${filmLen}`);
+  check('GET /media/cocoa-inside-out.mp4 with Range → 206 with the first 16 bytes of an ISO-BMFF file', filmGet.status === 206 && filmGet.headers.get('content-range') === `bytes 0-15/${filmLen}` && filmBuf.length === 16 && filmBuf.subarray(4, 8).toString('latin1') === 'ftyp', `status=${filmGet.status} bytes=${filmBuf.length} head=${filmBuf.subarray(4, 8).toString('latin1')}`);
+  check('GET / → footer plays the live film as the main demo and keeps the voice take; the Blender film stays as a bonus', html.includes('id="video-link"') && /id="video-link"[^>]*href="\/media\/cocoa-inside-out\.mp4"|href="\/media\/cocoa-inside-out\.mp4"[^>]*id="video-link"/.test(html) && html.includes('id="voice-take-link"') && !/href="\/media\/cocoa-demo\.mp4"[^>]*id="video-link"/.test(html), 'footer video-link');
   const mMissing = await fetch(`${BASE}/media/not-a-real-file.mp4`, { method: 'HEAD' });
   const mTrav = await fetch(`${BASE}/media/..%2Fserver.mjs`, { method: 'HEAD' });
   check('HEAD /media unknown or traversal → 404', mMissing.status === 404 && mTrav.status === 404, `missing=${mMissing.status} traversal=${mTrav.status}`);

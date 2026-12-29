@@ -240,6 +240,18 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 
 ---
 
+## Demo films and screenshots
+
+All films and screenshots in `demo/` are served read-only at `/media/<name>` by `serveMedia` in `server.mjs` (allowlist: the three MP4s plus `screenshot.jpg`, `reminder-fired.jpg`, `mobile.jpg`; `GET`/`HEAD`, byte ranges → `206`, `public, max-age=300`). The same function is the chat's fallback link when a model provider is down.
+
+| Film | File | Served at | Length / format | Role |
+| --- | --- | --- | --- | --- |
+| **Cocoa — Inside Out — live film** | [`cocoa-inside-out.mp4`](../demo/cocoa-inside-out.mp4) | `/media/cocoa-inside-out.mp4` | 39.2 s · 1280×720 · 30 fps · H.264 High@4.0 · yuv420p · 3,141,414 B · silent · English captions | **primary demo** — linked from the page footer (`#video-link`, label “Watch the 39.2 s live demo” / “Tonton demo live 39,2 dtk”) and from the README; poster [`cocoa-inside-out-preview.jpg`](../demo/cocoa-inside-out-preview.jpg) |
+| Blender short film | [`cocoa-demo.mp4`](../demo/cocoa-demo.mp4) | `/media/cocoa-demo.mp4` | 44.2 s · 1080×1920 · 30 fps · H.264 + AAC 48 kHz · Indonesian voice-over and captions | **bonus** — kept unchanged in `demo/` and in the allowlist; the e2e HEAD/Range media checks use this file |
+| Voice take | [`cocoa-voice-take.mp4`](../demo/cocoa-voice-take.mp4) | `/media/cocoa-voice-take.mp4` | 83.8 s · 1280×924 · 12 fps · H.264 + AAC · English captions | bonus — mic → Whisper → Coarena → Orpheus on the live Sprite |
+
+**The live film** was recorded once on **https://cocoa-cambj.sprites.app** (29 Dec 2026, 11:34:57 WIB) as a fresh guest: CDP `Page.startScreencast` captured 1,099 real frames; each 30 fps tick uses the latest real frame (21 held ticks, no interpolation, no time-lapse), captions/cursor/click rings are overlays and a 3.2 s end card closes the film. Measured timeline, caption text and encoding settings: [demo/STORYBOARD.md](../demo/STORYBOARD.md#live-film-primary-demo--cocoa-inside-outmp4). Test evidence: [docs/testing.md](testing.md).
+
 ## Running locally (no Sprite needed)
 
 ```bash
@@ -299,7 +311,7 @@ docs/architecture.md          this file: full walkthrough, Inside Out table, arc
 docs/testing.md               every test run that actually happened, with numbers and known gaps
 docs/nebius-submission.md     Nebius AI Builder Hackathon: Devpost draft, rules checklist, demo-video script + shot list
 LICENSE                       MIT (OSI license at the repo root)
-demo/                         the 44.2 s Blender short film + the 83.8 s one-take voice take on the live Sprite, screenshots (refreshed 29 Dec 2026), storyboard
+demo/                         the 39.2 s live film (primary demo, cocoa-inside-out.mp4 + poster), the 44.2 s Blender short film (bonus), the 83.8 s voice take, screenshots (refreshed 29 Dec 2026), storyboard
 ```
 
 **HTTP API:** `GET /api/health` (process, gateway, connector, provider-call status) · `GET /api/state` (this session's sweater, care label counts, demo state, context version, documents including uploads) · `POST /api/chat` (takes `uploadIds` for attached uploads) · `POST /api/uploads` (attach your own file; raw bytes, name in `X-Filename`) · `POST /api/lang` · `POST /api/memory` · `DELETE /api/memory/<id>` (pull a thread) · `POST /api/reminders` · `DELETE /api/reminders/<id>` · `POST /api/inbox/ack` · `GET /api/documents/<id>` (owner session only; `HEAD` supported; generated and uploaded files) · `DELETE /api/documents/<id>` (discard an unsent upload) · `POST /api/reset` · `POST /api/owner` · `GET /media/<file>`.

@@ -51,12 +51,12 @@ const T = {
       'Cocoa finished her turn, but the reply arrived in an unreadable form so it is not shown here. Anything she saved is already on your sweater.',
     networkError: 'Cocoa could not be reached just now. Check your connection and try again.',
     retry: 'Try again',
-    watchVideo: 'Watch the demo video',
+    watchVideo: 'Watch the 39.2 s live demo',
     reset: 'Start over',
     resetConfirm: 'Clear this browser’s session — memories, reminders and all patches on the sweater?',
     footerNote:
       'Demo sessions live in this browser only and expire after 24 hours of inactivity — one browser, one sweater. Nothing here is shared with other visitors.',
-    videoLink: 'Watch the demo video',
+    videoLink: 'Watch the 39.2 s live demo',
     voiceTakeLink: 'Voice take (83.8 s)',
     about1h: '🧶 A Sprite with a wardrobe',
     about1p:
@@ -198,12 +198,12 @@ const T = {
       'Cocoa menyelesaikan gilirannya, tapi balasannya datang dalam bentuk yang tidak terbaca jadi tidak ditampilkan di sini. Apa pun yang sudah dia simpan sudah ada di sweater-mu.',
     networkError: 'Cocoa tidak bisa dihubungi barusan. Periksa koneksimu lalu coba lagi.',
     retry: 'Coba lagi',
-    watchVideo: 'Tonton video demo',
+    watchVideo: 'Tonton demo live 39,2 dtk',
     reset: 'Mulai ulang',
     resetConfirm: 'Hapus sesi browser ini — ingatan, pengingat, dan semua motif di sweater?',
     footerNote:
       'Sesi demo hanya hidup di browser ini dan berakhir setelah 24 jam tanpa aktivitas — satu browser, satu sweater. Tidak ada yang dibagikan ke pengunjung lain.',
-    videoLink: 'Tonton video demo',
+    videoLink: 'Tonton demo live 39,2 dtk',
     voiceTakeLink: 'Versi suara (83,8 dtk)',
     about1h: '🧶 Sprite dengan lemari pakaian',
     about1p:
@@ -1742,7 +1742,7 @@ function presentChatError(err, text, source) {
     if (providerProblem) {
       const link = document.createElement('a');
       link.className = 'btn small';
-      link.href = '/media/cocoa-demo.mp4';
+      link.href = '/media/cocoa-inside-out.mp4';
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = t('watchVideo');
