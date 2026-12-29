@@ -369,6 +369,87 @@ button {
   animation: patch-pop 0.5s ease-out 1;
 }
 
+/* --------------------------- tacky layer (outer side) --------------------------- */
+/* Decoration is earned per saved memory: each piece carries data-min="N" (the
+   number of memories needed) and app.js toggles .on. The whole layer lives inside
+   #outer-stitches, so turning the sweater inside out hides it. */
+#tacky-decor [data-min]:not(.on) {
+  display: none;
+}
+
+/* the string of bulbs blinks continuously — static and fully lit under reduced motion.
+   The stagger uses nth-child (not inline style attributes) so the strict
+   `style-src 'self'` CSP stays intact. */
+.bulb {
+  animation: bulb-blink 1.3s ease-in-out infinite;
+}
+#tacky-lights .bulb:nth-child(2) { animation-delay: 0s; }
+#tacky-lights .bulb:nth-child(3) { animation-delay: -0.15s; }
+#tacky-lights .bulb:nth-child(4) { animation-delay: -0.3s; }
+#tacky-lights .bulb:nth-child(5) { animation-delay: -0.45s; }
+#tacky-lights .bulb:nth-child(6) { animation-delay: -0.6s; }
+#tacky-lights .bulb:nth-child(7) { animation-delay: -0.75s; }
+#tacky-lights .bulb:nth-child(8) { animation-delay: -0.9s; }
+#tacky-lights .bulb:nth-child(9) { animation-delay: -1.05s; }
+#tacky-lights .bulb:nth-child(10) { animation-delay: -1.2s; }
+#tacky-lights .bulb:nth-child(11) { animation-delay: -1.35s; }
+
+@keyframes bulb-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.pompom {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+/* the fringe sways like it is hanging in a warm draft; staggered with nth-child */
+.fringe-strand {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: fringe-sway 2.6s ease-in-out infinite alternate;
+}
+#tacky-fringe path:nth-child(3n) { animation-delay: -0.4s; }
+#tacky-fringe path:nth-child(3n + 1) { animation-delay: -0.8s; }
+#tacky-fringe path:nth-child(4n + 2) { animation-delay: -1.2s; }
+#tacky-fringe path:nth-child(5n) { animation-delay: -1.6s; animation-duration: 3.1s; }
+
+@keyframes fringe-sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+
+/* a new memory makes the pompoms bounce with joy */
+.sweater.jiggle .pompom {
+  animation: pompom-jiggle 0.7s ease-in-out 1;
+}
+
+@keyframes pompom-jiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-14deg) scale(1.14);
+  }
+  55% {
+    transform: rotate(11deg) scale(1.08);
+  }
+  80% {
+    transform: rotate(-5deg) scale(1.02);
+  }
+}
+
 /* --------------------------- evidence popover --------------------------- */
 
 .patch-pop {
@@ -1313,6 +1394,13 @@ button {
 
   .messages {
     scroll-behavior: auto;
+  }
+
+  /* the tacky sweater stays fully lit and still */
+  .bulb,
+  .fringe-strand,
+  .sweater.jiggle .pompom {
+    animation: none !important;
   }
 }
 

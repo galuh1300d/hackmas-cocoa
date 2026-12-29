@@ -17,7 +17,7 @@ const T = {
     loading: 'Waking Cocoa…',
     openTitle: 'My AI has a loose thread.',
     openSub:
-      'Cocoa wears what she remembers. Turn her sweater inside out and pull a thread to remove one saved fact. The reminder still rings.',
+      'Cocoa wears what she remembers — every saved memory adds a pompom and a blinking light to her sweater. Turn it inside out and pull a thread to remove one saved fact. The reminder still rings.',
     btnKnit: '🧶 Knit my first reminder',
     btnKnitting: '🧶 Knitting…',
     btnKnitDone: '✓ Reminder knitted',
@@ -37,7 +37,7 @@ const T = {
     inputPlaceholder: 'Tell Cocoa something worth remembering…',
     send: 'Send',
     hint: 'Cocoa checks her Sprite every 15 s while she is awake, and a 5-minute Sprites automation checks while she sleeps — a reminder can arrive a little late.',
-    stageEmpty: 'Every memory knits a stitch. Every reminder gets a bell.',
+    stageEmpty: 'Every memory knits a stitch and adds a pompom. Every reminder gets a bell.',
     stageFired: 'Delivered to your inbox. The bell and marshmallows stay on her sweater.',
     countdown: (time, text) => `⏰ ${text} in ${time}`,
     countdownSoft: 'You can close this tab and come back.',
@@ -150,7 +150,7 @@ const T = {
     speakTitle: 'Read this reply aloud',
     speakStopTitle: 'Stop speaking',
     speakFail: 'Cocoa’s voice did not answer just now. Please try again in a moment.',
-    welcomeBack: 'Welcome back! Your sweater is exactly as you left it — I restored every patch from the disk on my Sprite.',
+    welcomeBack: 'Welcome back! Your sweater is exactly as gloriously tacky as you left it — I restored every patch from the disk on my Sprite.',
     ariaMemory: 'Memory patch: cinnamon stick in the mug. Open the evidence.',
     ariaReminder: 'Reminder patch: bell. Open the evidence.',
     ariaFired: 'Delivered reminder patch: marshmallows. Open the evidence.',
@@ -164,7 +164,7 @@ const T = {
     loading: 'Membangunkan Cocoa…',
     openTitle: 'Ada benang lepas di sweater AI-ku.',
     openSub:
-      'Ingatan Cocoa terajut di sweaternya. Balik sweater, lalu tarik satu benang untuk menghapus satu ingatan. Lonceng pengingat tetap berbunyi.',
+      'Ingatan Cocoa terajut di sweaternya — tiap ingatan menambah pompom dan lampu kelap-kelip. Balik sweater, lalu tarik satu benang untuk menghapus satu ingatan. Lonceng pengingat tetap berbunyi.',
     btnKnit: '🧶 Rajut pengingat pertamaku',
     btnKnitting: '🧶 Sedang merajut…',
     btnKnitDone: '✓ Pengingat sudah dirajut',
@@ -184,7 +184,7 @@ const T = {
     inputPlaceholder: 'Ceritakan sesuatu yang layak diingat…',
     send: 'Kirim',
     hint: 'Cocoa memeriksa Sprite-nya tiap 15 detik saat terjaga, dan automasi Sprites tiap 5 menit saat dia tidur — pengingat bisa datang sedikit terlambat.',
-    stageEmpty: 'Tiap ingatan merajut satu motif. Tiap pengingat mendapat lonceng.',
+    stageEmpty: 'Tiap ingatan merajut satu motif dan menambah pompom. Tiap pengingat mendapat lonceng.',
     stageFired: 'Sudah masuk inbox-mu. Lonceng dan marshmallow-nya tetap di sweater-nya.',
     countdown: (time, text) => `⏰ ${text} dalam ${time}`,
     countdownSoft: 'Kamu boleh menutup tab ini dan kembali nanti.',
@@ -297,7 +297,7 @@ const T = {
     speakTitle: 'Bacakan balasan ini',
     speakStopTitle: 'Berhenti berbicara',
     speakFail: 'Suara Cocoa tidak menjawab barusan. Coba lagi sebentar.',
-    welcomeBack: 'Selamat datang kembali! Sweater-mu persis seperti yang kamu tinggalkan — semua motifnya kupulihkan dari disk di Sprite-ku.',
+    welcomeBack: 'Selamat datang kembali! Sweater-mu tetap senorak dan segemerlap yang kamu tinggalkan — semua motifnya kupulihkan dari disk di Sprite-ku.',
     ariaMemory: 'Motif ingatan: kayu manis di mug. Buka buktinya.',
     ariaReminder: 'Motif pengingat: lonceng. Buka buktinya.',
     ariaFired: 'Motif pengingat terkirim: marshmallow. Buka buktinya.',
@@ -342,6 +342,8 @@ function newTranscript() {
 let chatHistory = []; // [{role:'user'|'assistant', content}] sent back as history
 let pollTimer = null;
 let swingTimer = null;
+let jiggleTimer = null;
+let lastMemoryCount = null; // drives the tacky layer: one more memory, one more ornament
 let popKind = null;
 let firstSweaterRender = true;
 let inboxSeen = new Set();
@@ -597,6 +599,23 @@ function renderSweater({ silent = false } = {}) {
   const fired = S.fired || [];
   const searches = (S.stitches || []).filter((s) => s.kind === 'search');
   const briefing = S.briefing && S.briefing.real ? S.briefing : null;
+
+  // Tacky layer: every ornament in #tacky-decor carries data-min = the number of
+  // saved memories it takes to show up. More memories → more pompoms, bulbs and fringe.
+  if (svg) {
+    const memCount = memories.length;
+    for (const el of svg.querySelectorAll('#tacky-decor [data-min]')) {
+      el.classList.toggle('on', Number(el.dataset.min) <= memCount);
+    }
+    if (!silent && lastMemoryCount !== null && memCount > lastMemoryCount) {
+      svg.classList.remove('jiggle');
+      void svg.getBoundingClientRect();
+      svg.classList.add('jiggle');
+      clearTimeout(jiggleTimer);
+      jiggleTimer = setTimeout(() => svg.classList.remove('jiggle'), 900);
+    }
+    lastMemoryCount = memCount;
+  }
 
   togglePatch($('p-memory'), memories.length > 0, t('ariaMemory'));
   togglePatch($('p-fired'), fired.length > 0, t('ariaFired'));
@@ -1799,6 +1818,54 @@ async function resetSession() {
 
 /* ---------------------------------- boot --------------------------------- */
 
+/* Build the hand-made parts of the tacky layer: a fringe hanging off the hem,
+   and a few extra pompoms that only appear once the sweater is already loud. */
+function buildTacky() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (name, attrs) => {
+    const n = document.createElementNS(NS, name);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
+  const fringe = $('tacky-fringe');
+  if (fringe && !fringe.childElementCount) {
+    const colours = ['#ffe600', '#ff2e93', '#00d5ff', '#c6ff00', '#ff7a00'];
+    for (let i = 0; i < 40; i++) {
+      const x = 140 + i * 6.1;
+      const len = 16 + ((i * 7) % 5) * 3.2;
+      const sway = ((i % 3) - 1) * 3;
+      const strand = el('path', {
+        d: `M${x.toFixed(1)} 522 q${(sway * 0.6).toFixed(1)} ${(len * 0.55).toFixed(1)} ${sway} ${len.toFixed(1)}`,
+        stroke: colours[i % colours.length],
+        class: 'fringe-strand',
+      });
+      fringe.appendChild(strand);
+    }
+  }
+  const extra = $('tacky-extra');
+  if (extra && !extra.childElementCount) {
+    const spots = [
+      [166, 534, '#ff2e93'],
+      [202, 538, '#00d5ff'],
+      [238, 534, '#ffe600'],
+      [282, 534, '#8aff00'],
+      [318, 538, '#ff7a00'],
+      [354, 534, '#b14dff'],
+      [86, 220, '#ffe600'],
+      [452, 290, '#ff2e93'],
+    ];
+    spots.forEach(([cx, cy, colour], i) => {
+      const g = el('g', { transform: `translate(${cx} ${cy})` });
+      const p = el('g', { class: 'pompom', 'data-min': String(8 + i) });
+      p.appendChild(el('circle', { r: '11', fill: colour }));
+      p.appendChild(el('circle', { r: '11', fill: 'none', stroke: '#ffffff', 'stroke-opacity': '.6', 'stroke-width': '5', 'stroke-dasharray': '1.4 3.4', 'stroke-linecap': 'round' }));
+      p.appendChild(el('circle', { cx: '-3', cy: '-3', r: '2.2', fill: '#fff', opacity: '.55' }));
+      g.appendChild(p);
+      extra.appendChild(g);
+    });
+  }
+}
+
 function bind() {
   $('btn-knit').addEventListener('click', () => runDemo('knit'));
   $('btn-recipe').addEventListener('click', () => runDemo('recipe'));
@@ -1888,6 +1955,7 @@ function bind() {
 
 async function boot() {
   bind();
+  buildTacky();
   applyTexts();
   setInterval(tickCountdown, 250);
   try {

@@ -80,13 +80,13 @@ function scriptCompletion(body) {
       if (!r) continue;
       if (r.saved && r.ok) {
         const fact = String(r.saved.text || '').replace(/\.+\s*$/, '');
-        parts.push(id ? `Sudah kucatat di memoriku: ${fact}.` : `Got it — I'll remember that: ${fact}.`);
+        parts.push(id ? `Sudah kucatat di memoriku: ${fact}. Satu pompom lagi untuk mahakaryaku!` : `Got it — I will remember that: ${fact}. Another pompom for my masterpiece!`);
       }
       if (r.reminder && r.ok) {
         parts.push(
           id
-            ? `Pengingat dipasang untuk ${r.when_local}. Kamu boleh menutup tab ini dan kembali nanti — aku menjaganya di Sprite-ku.`
-            : `Reminder set for ${r.when_local}. You can close this tab and come back — I'll keep it on my Sprite.`
+            ? `Pengingat dipasang untuk ${r.when_local}. Loncengnya sudah kujahit kencang — kamu boleh menutup tab ini dan kembali nanti, aku menjaganya di Sprite-ku.`
+            : `Reminder set for ${r.when_local}. The bell is sewn on tight — you can close this tab and come back, I will keep it on my Sprite.`
         );
       }
       if (Array.isArray(r.results)) {
@@ -337,12 +337,12 @@ function scriptCompletion(body) {
   if (id) {
     return {
       role: 'assistant',
-      content: 'Halo! Aku Cocoa, teman kecilmu di Sprite ini. Ceritakan sesuatu yang ingin kamu ingat, atau minta aku memasang pengingat — nanti aku rajut di sweater-ku. ☕',
+      content: 'Halo! Aku Cocoa, teman kecilmu di Sprite ini. Ceritakan sesuatu yang ingin kamu ingat, atau minta pengingat — nanti aku rajut ke sweater norakku yang megah. Serius, itu mahakarya. ☕',
     };
   }
   return {
     role: 'assistant',
-    content: 'Hi! I am Cocoa, your little companion on this Sprite. Tell me something worth remembering, or ask me for a reminder — I will knit it onto my sweater. ☕',
+    content: 'Hi! I am Cocoa, your little companion on this Sprite. Tell me something worth remembering, or ask for a reminder — I will knit it straight onto my gloriously tacky sweater. It is a masterpiece, honestly. ☕',
   };
 }
 

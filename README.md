@@ -1,6 +1,6 @@
 # ☕ Cocoa — Inside Out
 
-**My AI has a loose thread.** Cocoa wears what she remembers on a gloriously ugly Christmas sweater. Turn the sweater inside out and the care label lists every saved fact, straight from the SQLite rows on her own [Fly.io Sprite](https://fly.io/sprites). Pull the pink thread to make her forget one thing — **the reminder she knitted beside it still rings.** *Forgot the cinnamon. Kept the promise.*
+**My AI has a loose thread.** Cocoa wears what she remembers on a gloriously tacky Christmas sweater — clashing red-and-teal colour blocks, mismatched sleeves, a fringe that sways, blinking fairy lights and a wide-eyed mug pulling a silly face. **She gets tackier with every memory**: each saved fact adds another pompom and lights another bulb, and pulling a thread takes them away again. Turn the sweater inside out and the care label lists every saved fact, straight from the SQLite rows on her own [Fly.io Sprite](https://fly.io/sprites). Pull the pink thread to make her forget one thing — **the reminder she knitted beside it still rings.** *Forgot the cinnamon. Kept the promise.*
 
 **She writes real files too.** Ask for a letter, a report, a spreadsheet or a pitch deck and Cocoa builds a genuine **Word (.docx)**, **Excel (.xlsx)**, **PDF (.pdf)** or **PowerPoint (.pptx)** file on her Sprite — then hands you a Documents card to download it. No npm packages: the file builders live in [`lib/docs.mjs`](lib/docs.mjs).
 
@@ -47,6 +47,7 @@ Prefer free chat? Type anything — “Remember my sister's birthday is 3 March�
 | Layer | What you see | Real event behind it | Stored where |
 | --- | --- | --- | --- |
 | Outside | Cinnamon stick in the mug, **CINNAMON** knit band, thread count | `remember` tool call succeeded | `memory` table + `stitches(kind='memory')` |
+| Outside | One more pompom and one more lit bulb in the sagging light string per saved fact (fringe, bulbs and pompoms all live inside the sweater's outer layer, so turning it inside out hides them) | `memory.length` in the same `/api/state` payload — every ornament in the SVG declares the count it needs (`data-min`), the browser only toggles a class; nothing is stored twice | derived in the browser from `memory` |
 | Outside | Bell with countdown + “Reminder knitted” chip | `set_reminder` tool call succeeded; the countdown uses the **server's** `when` and `now`, never the browser clock | `reminders` table + `stitches(kind='reminder')` |
 | Outside | Bell swings, marshmallows, “Delivered to your inbox” | an inbox row with that exact `reminderId` exists for **this session** | `inbox` (`UNIQUE(sid, reminder_id)`) + `stitches(kind='fired')` |
 | Outside | Gold star (up to 4) | an Exa `web_search` returned at least one valid result | `stitches(kind='search')` (deduped per query) |
@@ -61,6 +62,10 @@ Prefer free chat? Type anything — “Remember my sister's birthday is 3 March�
 **What a pull does not do:** it does not remove reminders, past searches, briefings, the inbox or anything already sent to a provider. It does not touch any other session. The button only appears on your own session's rows because `/api/state` is scoped by your HttpOnly cookie.
 
 If a provider call fails, Cocoa shows a generic error with **Try again** and a link to the recording — it does not retry side effects that already succeeded (a reminder is never doubly scheduled) and it does not fake streaming, tool success, wake-ups or push notifications.
+
+**Motion:** the bulb string blinks, the fringe sways and a new memory makes the pompoms bounce. With `prefers-reduced-motion: reduce` all three hold still and the bulbs stay fully lit (checked in WebKit).
+
+**Her voice:** the system prompt in [`lib/agent.mjs`](lib/agent.mjs) asks for a short, genuinely helpful answer first, then at most one funny, slightly dramatic line about her tacky sweater — a proud "another pompom for my masterpiece!" is welcome, a monologue is not.
 
 ## Documents: real Word, Excel, PDF and PowerPoint files from her Sprite — and your own files, read on the Sprite
 
@@ -272,7 +277,7 @@ Covers: i18n defaults (English first, Indonesian opt-in), WIB/Asia/Jakarta date 
 ```bash
 # local server + script-mode mock gateway + today's briefing + owner key
 COCOA_OWNER_KEY=… MOCK_ADMIN_URL=http://127.0.0.1:9999 node scripts/e2e.mjs http://127.0.0.1:8089
-# 307 passed, 0 failed, 0 skipped   (29 Dec 2026; Cleanup: reset 13 guest session(s) created by this run)
+# 310 passed, 0 failed, 0 skipped   (29 Dec 2026; Cleanup: reset 13 guest session(s) created by this run)
 ```
 
 What the first 11 sections prove: `/api/health` reports the process up and **every configured connector connected**; the UI is served; a fresh guest gets an **English** session with an isolated `cocoa_sid=g_…` cookie and an empty sweater; direct-write validation; **two guests never see each other**; one real chat turn calls `remember`, `web_search` (Exa) and `set_reminder`; a second concurrent turn in the same session is rejected with a friendly 429; the reminder is matched **by the id created in this run** and appears in the inbox **exactly once, not before its due time**; inbox ack; the guest sees no owner briefing; with `COCOA_OWNER_KEY`, `POST /api/owner` enters the owner session and today's (WIB) briefing is present; reset wipes only that session.
@@ -333,6 +338,7 @@ Section 17 is **the Box archive** (scripted gateway emulating Box):
 * Desktop 1280×900 and mobile 390×844: clicked **Knit my first reminder**, saw the countdown; turned the sweater inside out with **↻ Turn inside out**, cancelled a drag (nothing removed), dragged the pink ball to the arrow → **“One thread gone. Bell intact.”**, the concept line **“Forgot the cinnamon. Kept the promise.”**, `00 MEMORY · 1 PENDING`, the empty care label, the marshmallow/bell state after a real wait, **and reloaded to see the sweater restored without the memory and the delivered inbox entry**; opened the star patch evidence; pulled a personal (non-demo) memory via **Pull to forget** with the confirm dialog; switched EN → ID.
 * Mobile: touch-dragged the spool, used the button pull, checked no horizontal overflow (`scrollWidth === innerWidth`) and translated labels.
 * **57 checks passed, 0 failed; browser console: 0 errors / 0 exceptions** on both viewports.
+* **Tacky-sweater visual pass (29 Dec 2026, Playwright WebKit, local server + mock gateway):** screenshots at 1280×900 and 390×844 in EN and ID, each through empty → Knit → inside out → pulled, plus a 4-memory sweater: no horizontal overflow on mobile, the care label still reads `00 MEMORY / 1 PENDING` after the pull, and the bell row stays **Still set**. With the ornaments, 5 of the 27 tacky pieces show at 0 memories (3 bulbs, 2 pompoms) plus 40 fringe strands; each of the first 7 memories adds one bulb and one pompom (7 memories → 10 bulbs, 9 pompoms), memories 8–15 add one more pompom each until all 27 show. Under `prefers-reduced-motion: reduce` the bulbs and fringe report `animation: none` and the bulbs stay at opacity `1` (measured in WebKit with the media feature emulated). The screenshots show the sweater inside the page; the page itself serves no inline `style` attributes (CSP `style-src 'self'` is intact).
 * **Documents UI (17 checks, 0 failed, 0 console errors):** desktop 1280×900 and mobile 390×844 — a fresh guest sees the documents panel hidden; after a chat turn a download card appears in the chat bubble and in the **Documents from Cocoa** panel with title, kind, filename, size and a Download call-to-action; fetching the card's link returns the real docx/xlsx bytes; a second document lists newest first; a **reload** restores the same cards from `/api/state`; **Start over** hides the panel and clears the cards; on mobile the card fits the viewport with no horizontal overflow (`scrollWidth === innerWidth`); switching to Indonesian re-renders the panel as **Dokumen dari Cocoa** with translated kind and **Unduh**.
 * **Uploads UI (24 checks, 0 failed, 0 console errors):** desktop 1280×900 and mobile 390×844, real file input through CDP — the paperclip button has an accessible label and the file picker accepts Word, Excel, PDF, text, CSV and JSON; picking a `.docx` shows a pending chip with name, kind and size and a ✕ labelled for screen readers; sending it keeps a copy of the chip in the user bubble and clears the pending row; Cocoa's reply quotes the attached file, shows a `📖 document read` chip, and the new PDF card appears in the bubble while the upload sits in the Documents panel marked **attached by you** with an **Open** link that returns the original `.docx` bytes; a `.txt` is accepted too; the ✕ removes a pending file before it is sent (and the server discards it); an `.exe` is refused with a readable error and nothing pending; reload restores both documents; Indonesian shows translated labels; mobile: attach button visible, no horizontal overflow with a pending chip and after sending, sending with only an attached file fills the default prompt and the model reads it.
 * Screenshots: [`demo/screenshot.jpg`](demo/screenshot.jpg) (inside, after Knit), [`demo/knitted.jpg`](demo/knitted.jpg) (outside, after Knit), [`demo/reminder-fired.jpg`](demo/reminder-fired.jpg) (after the pull and the bell), [`demo/documents.jpg`](demo/documents.jpg) (a PDF Cocoa built and its download card), [`demo/uploads.jpg`](demo/uploads.jpg) (your own Word file attached, read with `read_document`, and turned into a new PDF), [`demo/mobile.jpg`](demo/mobile.jpg) (390×844, inside).
@@ -452,7 +458,7 @@ lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation
 scripts/dev-mock-gateway.mjs  local gateway emulator (scripted or proxying)
 scripts/test.mjs              81 unit/storage tests (node:test)
-scripts/e2e.mjs               end-to-end API checks against a running server (307 checks with mock payload inspection)
+scripts/e2e.mjs               end-to-end API checks against a running server (310 checks with mock payload inspection)
 public/                       the living-sweater UI + documents panel + paperclip uploads: index.html, style.css, app.js, inside-out.js
 deploy/01…04-*.sh             provisioning scripts (Sprite, connectors, push, automations)
 deploy/README.md              deploy notes, upgrade from v1, rollback

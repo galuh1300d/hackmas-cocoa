@@ -127,9 +127,16 @@ async function main() {
   check('UI has the one-click demo button', html.includes('id="btn-knit"') && html.includes('Knit my first reminder'));
   check('UI ships a strict CSP', /default-src 'self'/.test(home.headers.get('content-security-policy') || ''));
   const js = await fetch(`${BASE}/app.js`);
-  check('GET /app.js → 200', js.status === 200 && (await js.text()).length > 5000);
+  const jsText = await js.text();
+  check('GET /app.js → 200', js.status === 200 && jsText.length > 5000);
   const css = await fetch(`${BASE}/style.css`);
+  const cssText = await css.text();
   check('GET /style.css → 200', css.status === 200);
+  // Tacky sweater: ornaments that scale with the number of saved memories.
+  const mins = [...html.matchAll(/data-min="(\d+)"/g)].map((m) => Number(m[1]));
+  check('sweater ships a tacky layer hidden inside #outer-stitches', html.includes('id="tacky-decor"') && html.indexOf('id="tacky-decor"') > html.indexOf('id="outer-stitches"') && html.includes('id="tacky-fringe"') && html.includes('id="tacky-lights"') && html.includes('id="tacky-pompoms"'));
+  check('ornaments appear from 0 memories upward, one more per memory (bulbs + pompoms)', mins.includes(0) && mins.filter((n) => n === 0).length >= 4 && mins.filter((n) => n >= 1).length >= 10 && jsText.includes("querySelectorAll('#tacky-decor [data-min]')") && jsText.includes('Number(el.dataset.min) <= memCount'));
+  check('blinking lights and fringe sway are switched off under prefers-reduced-motion', /\.bulb\s*\{[^}]*animation:\s*bulb-blink/s.test(cssText) && /\.fringe-strand\s*\{[^}]*animation:\s*fringe-sway/s.test(cssText) && /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.bulb,\s*\n?\s*\.fringe-strand,\s*\n?\s*\.sweater\.jiggle \.pompom \{\s*animation: none !important;/.test(cssText));
   // Demo media: HEAD answers with the same headers as GET and an empty body.
   const mHead = await fetch(`${BASE}/media/cocoa-demo.mp4`, { method: 'HEAD' });
   const mHeadLen = Number(mHead.headers.get('content-length'));
