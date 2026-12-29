@@ -43,7 +43,7 @@ One **Fly.io Sprite** (`cocoa`) runs the zero-dependency Node server, agent loop
 * **Not a backup.** Facts, reminders, documents and patches live in SQLite on one Sprite's disk — safe across restarts, not across disk loss.
 * **Files:** DOCX / XLSX / PDF / PPTX built on the Sprite; uploads only `.docx/.xlsx/.pptx/.pdf/.md/.txt/.csv/.json`, ≤ 4 MB, 3 per message. ≤ 20 documents/day per session (80 global), newest 24 kept, 12 MB per session.
 * **Voice** is one clip at a time (≤ 2 MB, mic permission, not streaming). **Pinecone recall** is best effort; **Box** is the owner's archive — guests only see files their own session saved.
-* **Tested, not assumed:** unit **81 / 81**, local e2e **313 passed, 0 failed** (29 Dec 2026, local server + mock gateway); the film was recorded on the live Sprite the same day. Log and gaps: [docs/testing.md](docs/testing.md).
+* **Tested, not assumed:** unit **81 / 81**, local e2e **313 passed, 0 failed**, live API e2e **249 passed, 0 failed, 14 skipped** (all skips need `MOCK_ADMIN_URL`), and live guest runs at 1280×900 EN and 390×844 ID through Knit → turn inside out → pull → delivered reminder → back to chat with **0 console errors** (29 Dec 2026). The film was recorded on the live Sprite the same day. Log and gaps: [docs/testing.md](docs/testing.md).
 
 ## Technical details
 
