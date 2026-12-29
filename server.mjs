@@ -171,11 +171,13 @@ function serveMedia(req, res, name) {
           'content-length': end - start + 1,
           'cache-control': 'public, max-age=300',
         });
+        if (req.method === 'HEAD') return res.end();
         return fs.createReadStream(file, { start, end }).pipe(res);
       }
     }
   }
   res.writeHead(200, { 'content-type': type, 'content-length': stat.size, 'accept-ranges': 'bytes', 'cache-control': 'public, max-age=300' });
+  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
 
@@ -404,7 +406,7 @@ async function route(req, res) {
     return json(res, 403, { error: 'invalid owner key' });
   }
 
-  if (method === 'GET' && p.startsWith('/media/')) return serveMedia(req, res, p.slice('/media/'.length));
+  if ((method === 'GET' || method === 'HEAD') && p.startsWith('/media/')) return serveMedia(req, res, p.slice('/media/'.length));
 
   if (p.startsWith('/api/')) {
     /* ------------------------------ state ------------------------------ */

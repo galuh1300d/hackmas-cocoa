@@ -45,7 +45,7 @@ Prepared 28 December 2026 on branch `prep/nebius` (Nebius provider in `4bebe3a`,
 
 **Challenges.** Making a zero-dependency agent feel alive while keeping every provider credential off the Sprite; keeping tool calling reliable across an OpenAI-compatible API; making "forget" auditable against fresh server state while a scheduled reminder stays intact; and building real `.docx`/`.xlsx`/`.pdf`/`.pptx` files with no libraries.
 
-**Accomplishments.** 78 unit/storage tests pass (`node --no-warnings --test scripts/test.mjs`), including direct Token Factory calls with the env key, tool payload preservation, a 429 failover case and a missing-key case that never touches the network. The live demo is a working agent with real document generation, uploads, web search, semantic memory and a public URL — no sign-up for visitors.
+**Accomplishments.** 81 unit/storage tests pass (`node --no-warnings --test scripts/test.mjs`), including direct Token Factory calls with the env key, tool payload preservation, a 429 failover case, a missing-key case that never touches the network, and per-session Box isolation. The live demo is a working agent with real document generation, uploads, web search, semantic memory and a public URL — no sign-up for visitors.
 
 **What we learned.** A small, well-defined tool layer plus OpenAI-compatible function calling is enough for a genuinely useful agent. Direct provider calls are refreshingly simple: a base URL, a bearer token from the environment, and careful error/timeout handling.
 
@@ -214,4 +214,4 @@ These steps were **not** performed by the agent: they create credentials/account
 | Secret leakage in video or repo | Key rotation and disqualification risk | Never show `NEBIUS_API_KEY`, terminal history, `-e` command output or owner key; key never enters repo/config; rotate key if exposed |
 | License copyright holder | Legal attribution mismatch | `LICENSE` uses `Copyright (c) 2026 Galuh` (from git author); adjust name/entity before merging if desired |
 | Deadline/timezone | Missed submission | Deadline 12 Mar 2027 03:00 WIB (11 Mar 2027 12:00 PT); submit well ahead once key + video are ready |
-| Test suite count drift | Docs mismatch | Current: `node --no-warnings --test scripts/test.mjs` → 78 tests, 78 pass, 0 fail (28 Dec 2026); update this doc if tests change |
+| Test suite count drift | Docs mismatch | Current: `node --no-warnings --test scripts/test.mjs` → 81 tests, 81 pass, 0 fail (29 Dec 2026); update this doc if tests change |

@@ -130,6 +130,18 @@ async function main() {
   check('GET /app.js → 200', js.status === 200 && (await js.text()).length > 5000);
   const css = await fetch(`${BASE}/style.css`);
   check('GET /style.css → 200', css.status === 200);
+  // Demo media: HEAD answers with the same headers as GET and an empty body.
+  const mHead = await fetch(`${BASE}/media/cocoa-demo.mp4`, { method: 'HEAD' });
+  const mHeadLen = Number(mHead.headers.get('content-length'));
+  const mGet = await fetch(`${BASE}/media/cocoa-demo.mp4`, { headers: { range: 'bytes=0-1' } });
+  const mGetBuf = Buffer.from(await mGet.arrayBuffer());
+  check('HEAD /media/cocoa-demo.mp4 → 200 with the same headers as GET and an empty body', mHead.status === 200 && mHead.headers.get('content-type') === 'video/mp4' && mHead.headers.get('accept-ranges') === 'bytes' && mHead.headers.get('cache-control') === 'public, max-age=300' && mHeadLen > 1_000_000 && (await mHead.arrayBuffer()).byteLength === 0, `status=${mHead.status} len=${mHeadLen} type=${mHead.headers.get('content-type')}`);
+  check('GET /media with Range → 206 with 2 bytes', mGet.status === 206 && mGet.headers.get('content-range') === `bytes 0-1/${mHeadLen}` && mGetBuf.length === 2, `status=${mGet.status} range=${mGet.headers.get('content-range')} bytes=${mGetBuf.length}`);
+  const mHeadRange = await fetch(`${BASE}/media/cocoa-demo.mp4`, { method: 'HEAD', headers: { range: 'bytes=0-1' } });
+  check('HEAD /media with Range → 206, same content-range, empty body', mHeadRange.status === 206 && mHeadRange.headers.get('content-range') === mGet.headers.get('content-range') && mHeadRange.headers.get('content-length') === '2' && (await mHeadRange.arrayBuffer()).byteLength === 0, `status=${mHeadRange.status} range=${mHeadRange.headers.get('content-range')}`);
+  const mMissing = await fetch(`${BASE}/media/not-a-real-file.mp4`, { method: 'HEAD' });
+  const mTrav = await fetch(`${BASE}/media/..%2Fserver.mjs`, { method: 'HEAD' });
+  check('HEAD /media unknown or traversal → 404', mMissing.status === 404 && mTrav.status === 404, `missing=${mMissing.status} traversal=${mTrav.status}`);
 
   console.log('3. a fresh guest gets a private, English-first session');
   const stA0 = await A.api('/api/state');

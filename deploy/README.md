@@ -4,9 +4,16 @@ These scripts are what was used to put Cocoa on her own Sprite for Hack-mas 2026
 Run them from the repo root after `fly auth login` (or `fly auth signup`), with
 `flyctl` ≥ v0.5.42 on PATH.
 
+> **Which checkout:** `deploy/.state/` is git-ignored and exists only in the
+> working checkout this file lives in (`~/Documents/Projects/hackmas-cocoa-inside-out`,
+> branch `candidate/inside-out`). Run `deploy/03-push-and-serve.sh` from that
+> worktree so the existing connector ids and `ownerKey` are reused — **not** from
+> the older `../hackmas-cocoa` checkout, which has no `deploy/.state/` and whose
+> code is stale.
+
 ```bash
 deploy/01-create-sprite.sh         # create sprite "cocoa", make URL public
-deploy/02-create-connectors.sh     # create cocoa-coarena + cocoa-llm + cocoa-exa connectors, restricted to "cocoa" (idempotent)
+deploy/02-create-connectors.sh     # create/reuse the six connectors for "cocoa" (Coarena, Groq, Exa, Deepgram, Pinecone, Box; idempotent)
 deploy/03-push-and-serve.sh        # push files, write data/config.json, register + restart http service
 deploy/04-automation.sh            # morning briefing 07:00 WIB + reminder heartbeat
 ```
@@ -30,7 +37,7 @@ What ends up where:
 
 | Where | What |
 | --- | --- |
-| Fly organization connectors | The API keys (encrypted), three connectors: `cocoa-coarena` (custom API → Coarena, primary LLM), `cocoa-llm` (custom API → Groq, fallback) and `cocoa-exa` (Exa). Access policy: `allow_all: false`, `name_prefix: cocoa`, endpoints limited to `/chat/completions` + `/models` and `/search` + `/contents`. `02-create-connectors.sh` reuses any connector that already exists instead of creating a duplicate. |
+| Fly organization connectors | The API keys (encrypted), six connectors scoped to the `cocoa` Sprite with `allow_all: false`, `name_prefix: cocoa`: `cocoa-coarena` (custom API → Coarena, primary LLM; `/chat/completions`, `/models`), `cocoa-llm` (custom API → Groq, fallback LLM + English voice; `/chat/completions`, `/models`, `/audio/transcriptions`, `/audio/speech`), `cocoa-exa` (Exa; `/search`, `/contents`), `deepgram` (`/v1/listen`, `/v1/speak`, `/v2/speak`, `/v1/models`, `/v1/projects`), `pinecone` (`/*`) and `box` (`/2.0/folders`, `/2.0/folders/*`, `/2.0/files/*`, `/upload/*`; `/2.0/search` is not allowed, so the gateway refuses whole-account search). `02-create-connectors.sh` creates/reuses Coarena, Groq and Exa and picks up Deepgram, Pinecone and Box once they are connected in the dashboard. |
 | Sprite `/home/sprite/cocoa/data/config.json` | Connector **ids**, the ordered `llm` provider list (Coarena primary, Groq fallback), `ownerKey` and optional `limits` overrides. No provider API key ever lives here. |
 | Sprite `/home/sprite/cocoa/data/cocoa.db` | SQLite database (Node's built-in `node:sqlite`): sessions, memories, reminders, inbox, sweater stitches, briefings, **documents** (generated Word/Excel/PDF files). Created on first start; new tables are added to an existing database without touching old rows. |
 | Sprite `/home/sprite/cocoa/data/*.json` | v1 files (`memory.json`, `reminders.json`, `inbox.json`, `briefing.json`). Left untouched and imported once into the owner's session on first start of v2. |
@@ -46,8 +53,8 @@ the generated config from the last run.
    `fly sprites exec -s cocoa -- tar czf /tmp/cocoa-v1-data.tgz -C /home/sprite/cocoa data`
    then `fly sprites file pull` it (or `fly sprites exec ... cat`). Old data is
    never deleted by the upgrade — the JSON files stay where they are.
-2. Run `deploy/03-push-and-serve.sh` from a checkout that has `deploy/.state/`
-   (so the connector ids are reused). The script overwrites `server.mjs`,
+2. Run `deploy/03-push-and-serve.sh` from the working checkout that has `deploy/.state/`
+   (see the note at the top — not `../hackmas-cocoa`; so the connector ids are reused). The script overwrites `server.mjs`,
    `lib/`, `scripts/`, `public/` and rewrites `data/config.json` (adding an
    owner key). The Sprite restarts the `http` service automatically.
 3. On first start, v2 imports `memory.json`, `reminders.json` and
@@ -74,7 +81,7 @@ before rolling back if it matters. To re-import later, delete the
 Same Sprite, same URL, same connectors and automations — step 3 only.
 
 1. **Git:** fast-forward `main` to the revision commit and push `main` to the public repo (`galuh1300d/hackmas-cocoa`). The README, `demo/cocoa-demo.mp4` (44.3 s) and screenshots are part of that commit.
-2. **Push to the Sprite:** run `deploy/03-push-and-serve.sh` from the original checkout (the one that holds `deploy/.state/` — connector ids and the existing `ownerKey`). It overwrites `server.mjs`, `lib/`, `scripts/`, `public/`, `demo/`, `README.md` and re-pushes the same `data/config.json`.
+2. **Push to the Sprite:** run `deploy/03-push-and-serve.sh` from the working checkout that holds `deploy/.state/` (see the note at the top — not `../hackmas-cocoa`; connector ids and the existing `ownerKey`). It overwrites `server.mjs`, `lib/`, `scripts/`, `public/`, `demo/`, `README.md` and re-pushes the same `data/config.json`.
 3. **Restart and wait for the service:** `fly sprites services register` replaces the definition but does **not** restart an already-running process — the script now runs `fly sprites services restart -s cocoa http` right after registering. Then `fly sprites services logs -s cocoa http --no-tail` should show `[db] imported v1 data into the owner session: …` (once) and `Cocoa is awake on :8080 (started …)` with a fresh timestamp. Check `curl -sS https://cocoa-cambj.sprites.app/api/health` shows `ok: true`, `process: "up"`, and both connectors `connected: true`. If `startedAt` is still the old time, the old process is still serving — run the restart again.
 4. **Live API check (owner + guests):** set `COCOA_OWNER_KEY` to the `ownerKey` in `deploy/.state/config.json`, then `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app`. On a live run the mock-gateway payload inspections are skipped (there is no `MOCK_ADMIN_URL` on the Sprite), so expect **96 passed, 0 failed, 7 skipped** with the owner key. Locally, against the scripted gateway with `MOCK_ADMIN_URL`, the same script gives 110 passed, 0 failed. The live run is what first exercises the real Groq tool-calling path with the Inside Out prompts and the live Exa connector. The script creates a few guest sessions and resets them in `finally`; the owner login only reads the briefing state.
 5. **Owner view:** open `https://cocoa-cambj.sprites.app/?owner=<ownerKey>` once — the owner's sweater carries the imported memories/reminders and today's 07:00 WIB briefing. Guests get an empty sweater and the synthetic sample briefing.
@@ -86,7 +93,7 @@ Same Sprite, same URL, same connectors and automations — step 3 only.
 Same Sprite, same URL, same `http` service and automations. Two scripts:
 
 1. **Git:** fast-forward `main` to the revision commit and push `main` (`galuh1300d/hackmas-cocoa`). Code, README and `lib/docs.mjs` are part of that commit.
-2. **Add the Coarena connector:** from the original checkout (the one holding `deploy/.state/`), with `COARENA_API_KEY` exported or available in `../coarena-chat/.env.local`:
+2. **Add the Coarena connector:** from the working checkout that holds `deploy/.state/` (see the note at the top — not `../hackmas-cocoa`), with `COARENA_API_KEY` exported or available in `../coarena-chat/.env.local`:
    `deploy/02-create-connectors.sh`. It reads the existing connections, **reuses** `cocoa-llm` and the Exa connector, creates only `cocoa-coarena` (custom API, `base_api_url: https://coarena.ai/api/v1`, `Authorization: Bearer <key>` added by the gateway, access policy `name_prefix: cocoa`, endpoints `/chat/completions` + `/models`), stores the three ids in `deploy/.state/connectors.json`, and runs the free `custom_api/test` (`GET /models`) for both custom connectors. No key is printed or written into the Sprite.
 3. **Push and restart:** `deploy/03-push-and-serve.sh`. It pushes `server.mjs`, `lib/` (including `docs.mjs`), `scripts/`, `public/`, `demo/`, writes `data/config.json` with `connectors.coarena` plus the ordered `llm` list (`Coarena deepseek-v4-1-flash-1017` first, `Groq gpt-oss-120b` second, keeping the existing `ownerKey` and any `limits` override from `deploy/.state/config.json`), registers the `http` service and restarts it. On start the server adds the `documents` table to the existing `cocoa.db`; memories, reminders, inbox and the owner session are untouched.
 4. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — `ok: true`, `process: "up"`, **three** connectors `state: "connected"` (`coarena`, `llm`, `exa`), and `llm` listing Coarena first, Groq second.
@@ -101,7 +108,7 @@ Same Sprite, same URL, same `http` service and automations. Two scripts:
 Same Sprite, same URL, same three connectors, same `http` service and automations — **step 3 only** (no connector script needed).
 
 1. **Git:** fast-forward `main` to the release commit and push `main` (`galuh1300d/hackmas-cocoa`). Code (including the new `lib/extract.mjs`), README, refreshed `demo/` video + screenshots and the test-only fix `9c3ce6d` are part of it.
-2. **Push and restart:** `deploy/03-push-and-serve.sh` from the original checkout (the one holding `deploy/.state/`). It pushes `server.mjs`, `lib/` (including `extract.mjs`), `scripts/`, `public/`, `demo/`, `README.md`, and re-pushes the same `data/config.json` (Coarena first, Groq second, same connector ids and owner key) — the SQLite database is not touched, so existing memories, reminders, documents and sessions stay.
+2. **Push and restart:** `deploy/03-push-and-serve.sh` from the working checkout that holds `deploy/.state/` (see the note at the top — not `../hackmas-cocoa`). It pushes `server.mjs`, `lib/` (including `extract.mjs`), `scripts/`, `public/`, `demo/`, `README.md`, and re-pushes the same `data/config.json` (Coarena first, Groq second, same connector ids and owner key) — the SQLite database is not touched, so existing memories, reminders, documents and sessions stay.
    - **Result on the 27 Dec 2026 release (`850bf98`):** deploy exit 0, service ready; `/api/health` `process: "up"`, `startedAt: 2026-12-27T10:31:49.817Z`, three connectors `connected`.
 3. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — unchanged shape: `ok: true`, `process: "up"`, three connectors `connected`, `llm` Coarena first and Groq second.
 4. **Live API check:** `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app`. On the live Sprite the local-only payload inspections are skipped, so the expected line is `N passed, 0 failed, 12 skipped` (7 Inside Out payload checks + 2 document + 3 upload payload checks). Section 15 uploads real Word, Excel, PDF, Markdown and CSV files, downloads them back byte-identically, attaches one to a chat turn (the real model calls `read_document`, then `make_document`), checks cross-guest isolation and reset, then discards the files.
@@ -116,7 +123,7 @@ Same Sprite, same URL, same three connectors, same `http` service and automation
 Same Sprite, same URL, same three connectors, same `http` service and automations — **step 3 only** (no connector script needed, no database change: `documents` already stores any `kind` and `mime`).
 
 1. **Git:** fast-forward `main` to the release commit and push `main` (`galuh1300d/hackmas-cocoa`).
-2. **Push and restart:** `deploy/03-push-and-serve.sh` from the original checkout (the one holding `deploy/.state/`). It pushes `server.mjs`, `lib/` (`docs.mjs`, `extract.mjs`, `tools.mjs`, `store.mjs`, `agent.mjs`, `i18n.mjs`), `scripts/`, `public/`, `demo/` and `README.md`, then restarts the `http` service. Existing rows in `cocoa.db` are untouched.
+2. **Push and restart:** `deploy/03-push-and-serve.sh` from the working checkout that holds `deploy/.state/` (see the note at the top — not `../hackmas-cocoa`). It pushes `server.mjs`, `lib/` (`docs.mjs`, `extract.mjs`, `tools.mjs`, `store.mjs`, `agent.mjs`, `i18n.mjs`), `scripts/`, `public/`, `demo/` and `README.md`, then restarts the `http` service. Existing rows in `cocoa.db` are untouched.
 3. **Health check:** `curl -sS https://cocoa-cambj.sprites.app/api/health` — `ok: true`, `process: "up"`, three connectors `connected`, `llm` Coarena first and Groq second.
 4. **Live API check:** `COCOA_OWNER_KEY=… node scripts/e2e.mjs https://cocoa-cambj.sprites.app` — section 14 now includes a fourth turn asking for a PowerPoint file, and section 15 uploads a real `.pptx`; on the live Sprite the local-only payload checks are skipped, so the expected line is `N passed, 0 failed, 12 skipped`.
 5. **Live model smoke:** `node live-smoke-pptx.mjs` (outside the repo) asks the real Coarena model for a 4-slide Indonesian deck, downloads the `.pptx`, then uploads a real `.pptx` and asks for a Word summary, and resets the guest session.
