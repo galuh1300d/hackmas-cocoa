@@ -141,6 +141,19 @@ No server code changed — only `demo/` (new `cocoa-demo.mp4` film, `cocoa-demo-
 
 **Rollback:** redeploy `a65ecb9` with step 2 (restores the 55.8 s one-take `demo/cocoa-demo.mp4`). No data is touched.
 
+## Releasing the live film (29 Dec 2026)
+
+The primary demo is now [`demo/cocoa-inside-out.mp4`](../demo/cocoa-inside-out.mp4) — 39.2 s, 1280×720, 30 fps, H.264 High@4.0, yuv420p, silent, English captions, 3,141,414 bytes — recorded in one real-time take on the live Sprite (29 Dec 2026 11:34:57 WIB). The 44.2 s Blender film stays untouched in `demo/cocoa-demo.mp4` as a bonus and stays served at `/media/cocoa-demo.mp4`.
+
+Code and docs in commit `aa69e10` (on `candidate/inside-out`): `public/index.html` + `public/app.js` point `#video-link` and the chat error fallback at `/media/cocoa-inside-out.mp4` with the label “Watch the 39.2 s live demo” / “Tonton demo live 39,2 dtk”; `server.mjs` adds `cocoa-inside-out.mp4` to the `/media/` allowlist; `scripts/e2e.mjs` adds three checks (HEAD, Range and footer link); `README.md`, `demo/STORYBOARD.md`, `docs/architecture.md` and `docs/testing.md` document it. **No config, data or database change** — same Sprite, same URL, same six connectors.
+
+1. **Git:** commit `aa69e10`, push `candidate/inside-out` to `origin`.
+2. **Push and restart:** `PATH="$HOME/.fly/bin:$PATH" ./deploy/03-push-and-serve.sh` from this checkout — exit 0; pushed `server.mjs`, `public/`, `scripts/`, `demo/` (including the new 3.0 MB film and poster) and `README.md`; re-registered and restarted `http`; service ready. (`docs/` is not pushed to the Sprite.)
+3. **Verify:** `GET /api/health` → `ok: true`, `process: "up"`, `startedAt: 2026-12-29T05:24:49.661Z`, `gateway: "ok"`, six connectors `connected` (`coarena`, `llm`, `exa`, `deepgram`, `pinecone`, `box`). `HEAD https://cocoa-cambj.sprites.app/media/cocoa-inside-out.mp4` → `200`, `video/mp4`, `content-length: 3141414`, `accept-ranges: bytes`; `Range: bytes=0-15` → `206`, `content-range: bytes 0-15/3141414`, first bytes `ftypisom`. Bonus: `HEAD /media/cocoa-demo.mp4` → `200` (44,578,312 B), `HEAD /media/cocoa-voice-take.mp4` → `200` (3,547,262 B). Headless Chromium on live `/`: EN footer link “Watch the 39.2 s live demo” / ID “Tonton demo live 39,2 dtk”, href `/media/cocoa-inside-out.mp4`, opens the MP4 in a new tab, voice-take link present, 0 console/page errors.
+4. **Live e2e:** not run for this release — `scripts/e2e.mjs` against production creates guest sessions and needs the owner key plus explicit permission. Local run on the same code: **313 passed, 0 failed, 0 skipped**; unit **81 / 81**.
+
+**Rollback:** redeploy the previous revision (`5453a23`) with step 2 — the footer and fallback link go back to `/media/cocoa-demo.mp4`; both films remain on disk, no data is touched.
+
 ## Nebius Token Factory mode (hackathon, 28 Dec 2026)
 
 No default behaviour changes: unless the Sprite's `data/config.json → llm` contains an entry with `"provider": "nebius"`, Cocoa keeps using Coarena → Groq through the Sprites gateway. To run the live Sprite in Nebius-only mode for the Nebius AI Builder Hackathon:
