@@ -1,6 +1,6 @@
 # Nebius AI Builder Hackathon — submission pack (Cocoa — Inside Out)
 
-Prepared 28 December 2026 on branch `prep/nebius` (Nebius provider in `4bebe3a`, `origin/main` `6bb536d` merged in `1d97715`, plus the MIT license, README section and this document in the next commit). Nothing here has been submitted: account creation, Sprite configuration, video recording/upload and the Devpost form are **owner-only** steps (see the checklists below).
+Prepared 28 December 2026 on branch `prep/nebius` (Nebius provider in `4bebe3a`, `origin/main` `6bb536d` merged in `1d97715`, plus the MIT license, Nebius section in `docs/architecture.md` and this document in the next commit). Nothing here has been submitted: account creation, Sprite configuration, video recording/upload and the Devpost form are **owner-only** steps (see the checklists below).
 
 ## Quick facts
 
@@ -12,7 +12,7 @@ Prepared 28 December 2026 on branch `prep/nebius` (Nebius provider in `4bebe3a`,
 | Eligibility | Indonesia eligible; entrants 18+ |
 | Project | **Cocoa — Inside Out** — https://github.com/galuh1300d/hackmas-cocoa |
 | Live demo | https://cocoa-cambj.sprites.app (free guest access, no sign-up; must stay free until **9 Apr 2027**) |
-| Code delta for Nebius | Project existed for Hack-mas 2026 but is **significantly updated after 18 Dec 2026**: direct Nebius Token Factory provider in `lib/llm.mjs` + `lib/config.mjs`, `/api/health` provider reporting (`server.mjs`), `deploy/config.nebius.example.json`, 2 new unit tests (78/78), MIT `LICENSE`, README Nebius section, this submission pack |
+| Code delta for Nebius | Project existed for Hack-mas 2026 but is **significantly updated after 18 Dec 2026**: direct Nebius Token Factory provider in `lib/llm.mjs` + `lib/config.mjs`, `/api/health` provider reporting (`server.mjs`), `deploy/config.nebius.example.json`, 2 new unit tests (78/78), MIT `LICENSE`, Nebius section in `docs/architecture.md` section, this submission pack |
 | Mode status | Code ready and unit-tested; **the live Sprite is still on the default Coarena → Groq gateway list** until the owner sets `NEBIUS_API_KEY` and applies the Nebius-only config. When switched, LLM calls are **direct Token Factory calls, not via router** |
 | License | MIT at repo root on `prep/nebius`. It reaches the public `main` repo only when the owner merges/pushes this branch (no PR was opened by the agent) |
 
@@ -88,10 +88,10 @@ Source: hackathon brief (28 Dec 2026) derived from the Devpost page/rules; re-ch
 | Submit before **12 Mar 2027 03:00 WIB** (11 Mar 2027 12:00 PT) | ☐ | Owner submits the Devpost form; target well before deadline |
 | Eligible entrant (Indonesia eligible, 18+) | ☐ | Owner confirms eligibility and creates/uses Devpost account (agent creates no accounts) |
 | Project calls **Nebius Token Factory inference API directly**, not via a router/third-party provider | ◐ code ready, live Sprite pending | `lib/llm.mjs` provider `"nebius"` → direct `POST {base}/chat/completions`; tests 78/78. **Owner must set `NEBIUS_API_KEY` + Nebius-only `llm` config on the Sprite** and verify `/api/health` |
-| Project significantly updated after 18 Dec 2026 (existing project allowed) | ☑ | Nebius provider commit `4bebe3a` (28 Dec 2026) on top of `a65ecb9`; 2 new tests, health reporting, config example, README section, MIT license, submission docs |
+| Project significantly updated after 18 Dec 2026 (existing project allowed) | ☑ | Nebius provider commit `4bebe3a` (28 Dec 2026) on top of `a65ecb9`; 2 new tests, health reporting, config example, Nebius section in `docs/architecture.md`, MIT license, submission docs |
 | Public repository | ☑ (already public, verify) | https://github.com/galuh1300d/hackmas-cocoa — push/merge `prep/nebius` so `main` carries LICENSE + Nebius code |
 | **OSI license at repository root** | ◐ on `prep/nebius`, not yet on `main` | `LICENSE` (MIT) at worktree root; merge `prep/nebius` → `main` (owner action; agent was told not to touch `main` and not to open a PR) |
-| Live demo URL or local run instructions | ☑ / ◐ | https://cocoa-cambj.sprites.app; README has run instructions. Live URL must actually run in Nebius-only mode before submission |
+| Live demo URL or local run instructions | ☑ / ◐ | https://cocoa-cambj.sprites.app; README links to run instructions in `docs/architecture.md`. Live URL must actually run in Nebius-only mode before submission |
 | Live demo free to access until **9 Apr 2027** | ☐ | Keep Sprite running/public; no paid gate on the demo; monitor Fly/Sprites budget and URL after submission |
 | Demo video **< 3 minutes**, **English**, **public YouTube**, **with audio**, explains Token Factory usage | ☐ | Record **after** Nebius mode is live; script/shot list in section 3; upload public (not unlisted/private) with English audio, captions recommended |
 | Description, features, feedback answers in Devpost form | ◐ draft ready | Copy from section 1; fill video URL and current mode confirmation |
@@ -195,7 +195,7 @@ These steps were **not** performed by the agent: they create credentials/account
 3. Record the English video (< 3 min) **after** step 2, upload it **public** to YouTube with audio, and paste the URL into the form.
 4. Confirm the live demo stays free/public until **9 Apr 2027** (Sprite not paused/deleted, Fly billing healthy).
 5. Fill in and submit the Devpost form (description, how it uses Token Factory, feedback answers, repo/demo/video URLs) before **12 Mar 2027 03:00 WIB**.
-6. Optional pre-submit cleanup: the README still leads with the Hack-mas 2026 entry header (fine under the "significantly updated" rule and no exclusivity clause in the brief); mention the Nebius revision in the README header/Devpost if desired.
+6. Optional pre-submit cleanup: the README leads with the Cocoa — Inside Out pitch and the Hack-mas 2026 submission (fine under the "significantly updated" rule and no exclusivity clause in the brief); the Nebius revision is documented in `docs/architecture.md` and `deploy/README.md` — mention it in the Devpost summary if desired.
 
 ---
 
