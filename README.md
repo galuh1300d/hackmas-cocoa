@@ -128,8 +128,9 @@ Cocoa can keep documents in the owner's **Box** account through the official Box
 
 * `save_to_box(document_id?)` — saves a document from this conversation (default: the newest one — made by `make_document` or uploaded) into the `Cocoa` folder with its own filename and MIME type; the result carries the Box file id, size, link (`https://app.box.com/file/<id>`) and the folder. The reply gets an **Open in Box ↗** chip linking to the file.
 * Box refuses a second file with the same name in one folder (`409 item_name_in_use`); Cocoa then saves it as `name (2).ext`, `name (3).ext`, … so a repeated save never overwrites or fails.
-* `box_files(query?)` — without a query, lists the `Cocoa` folder (id, name, size, updated, link); with a query, searches the owner's whole Box account (`/2.0/search`) for files and folders.
-* `box_read(file_id, offset?, limit?)` — downloads a Box file (≤ 4 MB) and extracts its text with the same zero-dependency reader as uploads (DOCX, XLSX, PPTX, PDF, text, Markdown, CSV, JSON); returns a 6 000-character slice (max 8 000) with `next_offset` for paging.
+* `box_files(query?)` — a **guest** sees only the Box files their own session saved (read from SQLite; Box itself is not called): without a query it lists them, with a query it filters those filenames. The **owner** session sees the contents of the `Cocoa` folder only, and a query filters those entries by name. Cocoa never calls Box's whole-account search (`/2.0/search`); the server enforces this in `runTool()` and refuses any Box call whose session kind is not explicit.
+* `box_read(file_id, offset?, limit?)` — downloads a Box file (≤ 4 MB) and extracts its text with the same zero-dependency reader as uploads (DOCX, XLSX, PPTX, PDF, text, Markdown, CSV, JSON); returns a 6 000-character slice (max 8 000) with `next_offset` for paging. A guest can only read file ids recorded for that session by `save_to_box` — any other id answers “not found” without contacting Box. The owner can only read ids listed inside the `Cocoa` folder.
+* **Session records:** every successful `save_to_box` writes `(sid, box_file_id, name, saved_at)` to the `box_files` table. A reset or an expired/evicted session deletes its records (the files stay in Box, but that session can no longer reach them). Guests never see the `Cocoa` folder listing or each other's files.
 * **Limits** (`limits.tools`): `save_to_box` 20/day per session and 60/day globally; `box_files` 60/day per session and 200/day globally; `box_read` 40/day per session and 150/day globally; 4 MB per file read. Box failures never crash a turn — the tool result reports `box_down` / `box_not_found` / `box_too_large` and the reply says so in the visitor's language.
 * The Box OAuth token is attached by the Sprites gateway inside Fly; the Sprite only knows the connector id and `http://sprite.internal/v1/gateway/box/<conn_id>/…`.
 * **Not claimed:** Box versioning, shared links and deletion are not exposed; a saved document is a copy in Box, so deleting it in Cocoa does not delete it in Box (checked: reset leaves Box files in place).
@@ -194,7 +195,7 @@ Cocoa can keep documents in the owner's **Box** account through the official Box
 | `exa` (`cocoa-exa`) | Official API-key connector | `POST /search`, `POST /contents` to Exa. |
 | `deepgram` | Official connector (API key held by Fly) | `POST /v1/listen` (Nova-3 speech-to-text — Indonesian sessions and the English fallback), `POST /v1/speak` (Aura-2 MP3 — fallback), `POST /v2/speak` (Flux Indonesian voice `flux-dewi-id`). |
 | `pinecone` | Official connector (API key held by Fly) | `POST /embed` (`multilingual-e5-large`, 1024 dims), `POST /indexes/cocoa-memory/vectors/upsert`, `POST /indexes/cocoa-memory/query`, `POST /indexes/cocoa-memory/vectors/delete`. Pinecone API version header `2025-10`. |
-| `box` | Official Box OAuth connector (token held by Fly; owned by the owner's Box account) | `GET /2.0/folders/0/items`, `POST /2.0/folders`, `GET /2.0/folders/<id>/items`, `GET /2.0/search`, `POST /upload/files/content` (multipart: `attributes`, then `file`), `GET /2.0/files/<id>`, `GET /2.0/files/<id>/content`. |
+| `box` | Official Box OAuth connector (token held by Fly; owned by the owner's Box account) | `GET /2.0/folders/0/items`, `POST /2.0/folders`, `GET /2.0/folders/<id>/items`, `POST /upload/files/content` (multipart: `attributes`, then `file`), `GET /2.0/files/<id>`, `GET /2.0/files/<id>/content` — never `/2.0/search`. |
 
 `data/config.json` on the Sprite stores connector **ids**, the ordered `llm` provider list, an `ownerKey` (a random string that only gates the owner's private session), the Pinecone index settings and optional limit overrides. It never stores a provider API key:
 
@@ -224,7 +225,7 @@ An access policy on each connector allows only the `cocoa` Sprite (`allow_all: f
 
 **Why Coarena?** The free Coarena account lists 8 tool-capable models; a live probe through `POST /chat/completions` with a `tools` array found **`deepseek-v4-1-flash-1017`** (and `gpt-6-luna`) returning real `tool_calls`, so `deepseek-v4-1-flash-1017` is the primary model. Because the free tier is small (10 requests/min, a small daily budget), Groq `gpt-oss-120b` stays configured as the second provider in the same ordered list: if Coarena answers with an error the turn is retried on Groq, and `/api/health` shows both providers' attempt counters.
 
-**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history, any document title/body/table the model writes, and the extracted text of a file you attach to a turn (plus any further pages the model reads with `read_document`) go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Voice clips go to Deepgram for transcription; the text of a reply you ask Cocoa to read aloud goes to Deepgram for speech; saved facts and recall queries go to Pinecone for embedding and semantic search (inside your own session namespace). Only when you ask Cocoa to save or look up something in Box do the document file itself (on save) or your search words / a Box file you asked her to read (on list/search/read) go to the owner's Box account through the Box connector. Session cookies and the owner's briefing are never sent. Uploaded files are never sent anywhere except as extracted text on a turn where they are attached or read.
+**Data sent to providers:** your chat messages, saved facts, upcoming reminder texts, recent chat history, any document title/body/table the model writes, and the extracted text of a file you attach to a turn (plus any further pages the model reads with `read_document`) go to the active model provider (Coarena, or Groq as fallback) on each turn; search queries and the URLs passed to `read_page` go to Exa. Voice clips go to Deepgram for transcription; the text of a reply you ask Cocoa to read aloud goes to Deepgram for speech; saved facts and recall queries go to Pinecone for embedding and semantic search (inside your own session namespace). Only when you ask Cocoa to save a document to Box or to read a Box file does the document file itself (on save) or the Box file you asked her to read go to the owner's Box account through the Box connector; a guest's Box file list and its name filter are answered from the session's own SQLite records, without calling Box. Session cookies and the owner's briefing are never sent. Uploaded files are never sent anywhere except as extracted text on a turn where they are attached or read.
 
 ---
 
@@ -319,12 +320,14 @@ Section 16 is **voice + semantic memory** (33 checks: the first 10 run in every 
 * an Indonesian session transcribes with `language=id` and speaks through the Flux voice: the gateway receives `v2/speak` with `model=flux-dewi-id`; a Flux model requested on `/v1/speak` is refused by the mock exactly as Deepgram refused it live;
 * the speak request carries the markdown-cleaned text (no `**`, URLs or link targets) — checked against what the gateway received.
 
-Section 17 is **the Box archive** (16 checks, scripted gateway emulating Box):
+Section 17 is **the Box archive** (scripted gateway emulating Box):
 * the page ships the **Open in Box** chip strings in both languages; `save_to_box` with no document in the session → `no_document`, not a crash;
 * Cocoa builds a Word document, then `save_to_box` uploads it: the result carries the Box file id, name, size and an `app.box.com/file/<id>` link, and the folder is `Cocoa`; the reply tells the guest it was saved to Box;
 * the gateway received a **real multipart upload** (attributes JSON with `parent.id`, then the file part with bytes > 0) and the folder was looked up in the owner's root first (`GET /2.0/folders/0/items`);
-* `box_files` lists the archive folder and, with a query, searches the whole Box account; `box_read` fetches metadata then `/2.0/files/<id>/content`, extracts the Word text, and the reply quotes the file; the bytes are the ones the connector returned;
-* resetting the guest wipes their Cocoa session but **does not delete Box files** (Box is the owner's archive, not guest storage).
+* `box_files` lists only the files this session saved (`scope: "session"`, answered locally — no Box request); with a query it filters those names; `/2.0/search` is never called;
+* a second guest that asks to read the first guest's file gets `not_found`, and the Box gateway receives no request for it;
+* `box_read` of the guest's own file fetches metadata then `/2.0/files/<id>/content`, extracts the Word text, and the reply quotes the file; the bytes are the ones the connector returned;
+* resetting the guest wipes their Cocoa session and its Box records but **does not delete Box files** (Box is the owner's archive, not guest storage); afterwards the same guest gets `not_found` without a Box request.
 
 **3. Real browser checks** (headless Chromium over CDP, against the local server + mock gateway — not against production):
 
@@ -433,7 +436,7 @@ server.mjs                    zero-dependency HTTP server: static UI, /api/*, 15
 lib/config.mjs                env + data/config.json loader, default limits
 lib/i18n.mjs                  English + Indonesian strings, WIB date/time formatting, demo prompts
 lib/db.mjs                    node:sqlite schema, WAL, one-time legacy JSON import
-lib/store.mjs                 sessions/memory/reminders/inbox/stitches/briefings/documents; atomic fireDue(); pull
+lib/store.mjs                 sessions/memory/reminders/inbox/stitches/briefings/documents/box_files; atomic fireDue(); pull
 lib/docs.mjs                  zero-dep DOCX / XLSX / PDF / PPTX file builders + input sanitiser
 lib/extract.mjs               zero-dep DOCX / XLSX / PPTX / PDF / txt / md / csv / json text extractor for uploads
 lib/demo.mjs                  one-click demo: complete only the missing piece, never re-knit a pull
@@ -444,7 +447,7 @@ lib/status.mjs                last provider call outcome for /api/health
 lib/agent.mjs                 system prompt from this session's rows, tool loop, morning briefing
 lib/tools.mjs                 tool schemas + dispatcher (remember, forget, recall_memory, reminder, Exa, make_document, read_document, save_to_box, box_files, box_read)
 lib/llm.mjs                   LLM providers via Sprites gateway, ordered failover (Coarena → Groq); optional direct Nebius Token Factory provider
-lib/box.mjs                   Box archive via the Box connector (folder Cocoa, upload, list/search, download)
+lib/box.mjs                   Box archive via the Box connector (folder Cocoa; upload, folder-only list, folder-membership check, download)
 lib/gateway.mjs               Sprites connectors gateway client
 lib/tick.mjs                  fireDue() entrypoint (server + automation)
 scripts/briefing.mjs          morning ritual entrypoint for the Sprites automation

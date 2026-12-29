@@ -118,7 +118,14 @@ function scriptCompletion(body) {
       }
       if (r.ok && Array.isArray(r.files)) {
         const names = r.files.map((f) => f.name).join(', ');
-        const where = r.scope === 'search' ? (id ? `hasil pencarian Box "${r.query}"` : `Box search "${r.query}"`) : id ? `folder Box ${r.folder ? r.folder.name : ''}` : `the Box folder ${r.folder ? r.folder.name : ''}`;
+        const where =
+          r.scope === 'session'
+            ? id
+              ? 'daftar Box sesi ini'
+              : "this conversation's Box files"
+            : id
+              ? `folder Box ${r.folder ? r.folder.name : ''}`
+              : `the Box folder ${r.folder ? r.folder.name : ''}`;
         parts.push(
           id
             ? `Di ${where} ada ${r.count} file${names ? ': ' + names : ''}.`
@@ -636,15 +643,6 @@ function mockBox(req, res, p, query, rawBuf) {
     boxMockState.folders.push(f);
     if (MODE === 'script') record({ connector: 'box', path: 'folder_create', name: f.name, parent: f.parent });
     return json(201, { id: f.id, type: 'folder', name: f.name, parent: { id: f.parent } });
-  }
-  if (method === 'GET' && sub === '/2.0/search') {
-    const q = (query.get('query') || '').toLowerCase();
-    const hits = [
-      ...boxMockState.folders.map((f) => ({ id: f.id, type: 'folder', name: f.name })),
-      ...boxMockState.files.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length, modified_at: f.modified_at })),
-    ].filter((e) => e.name.toLowerCase().includes(q));
-    if (MODE === 'script') record({ connector: 'box', path: 'search', query: q, hits: hits.length });
-    return json(200, { total_count: hits.length, entries: hits });
   }
   if (method === 'POST' && sub === '/upload/files/content') {
     const parts = parseMultipart(rawBuf, req.headers['content-type'] || '');

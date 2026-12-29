@@ -933,14 +933,29 @@ async function main() {
     check('the file is stored inside the Cocoa folder in Box', Boolean(stored) && mock1.folders.some((f) => f.id === stored.parent && f.name === 'Cocoa'), JSON.stringify(mock1).slice(0, 240));
 
     await sleep(1700);
+    // Guest list: only this session's own records, answered locally — Box is not called.
+    const boxCountBeforeList = (await mockGet(yStart)).filter((r) => r.connector === 'box').length;
     const listed = await Y.api('/api/chat', { method: 'POST', body: { text: 'What is in my Box?', history: [] } });
     const listEv = (listed.json?.toolEvents || []).find((e) => e.name === 'box_files');
-    check('box_files lists the archive folder', listed.status === 200 && listEv?.result?.ok === true && listEv?.result?.scope === 'folder' && (listEv?.result?.files || []).some((f) => f.name === doc17?.name), `status=${listed.status} ${JSON.stringify(listEv?.result || {}).slice(0, 240)}`);
+    check('box_files lists the files this session saved', listed.status === 200 && listEv?.result?.ok === true && listEv?.result?.scope === 'session' && (listEv?.result?.files || []).some((f) => f.name === doc17?.name), `status=${listed.status} ${JSON.stringify(listEv?.result || {}).slice(0, 240)}`);
+    check('guest box_files never calls the Box gateway', (await mockGet(yStart)).filter((r) => r.connector === 'box').length === boxCountBeforeList, JSON.stringify((await mockGet(yStart)).filter((r) => r.connector === 'box').map((r) => r.path).slice(-5)));
 
     await sleep(1700);
     const searched = await Y.api('/api/chat', { method: 'POST', body: { text: 'Search my Box for cocoa', history: [] } });
     const searchEv17 = (searched.json?.toolEvents || []).find((e) => e.name === 'box_files');
-    check('box_files can search the whole Box account', searched.status === 200 && searchEv17?.result?.ok === true && searchEv17?.result?.scope === 'search' && searchEv17?.result?.query === 'cocoa', `status=${searched.status} ${JSON.stringify(searchEv17?.result || {}).slice(0, 220)}`);
+    check('box_files filters this session’s own files by name', searched.status === 200 && searchEv17?.result?.ok === true && searchEv17?.result?.scope === 'session' && searchEv17?.result?.query === 'cocoa' && (searchEv17?.result?.files || []).some((f) => f.name === doc17?.name), `status=${searched.status} ${JSON.stringify(searchEv17?.result || {}).slice(0, 220)}`);
+    check('guest search is local (still no new Box request)', (await mockGet(yStart)).filter((r) => r.connector === 'box').length === boxCountBeforeList);
+    check('Box /2.0/search is never called', (await mockGet(yStart)).every((r) => r.connector !== 'box' || !/search/i.test(r.path)), JSON.stringify((await mockGet(yStart)).filter((r) => r.connector === 'box').map((r) => r.path)));
+
+    // Another guest cannot read Y's file: not found, and Box is never contacted for it.
+    const Z = makeClient();
+    await Z.api('/api/state');
+    await sleep(1700);
+    const boxCountBeforeSnoop = (await mockGet(yStart)).filter((r) => r.connector === 'box').length;
+    const snoop = await Z.api('/api/chat', { method: 'POST', body: { text: `Read ${doc17?.name} from Box`, history: [] } });
+    const snoopEv = (snoop.json?.toolEvents || []).find((e) => e.name === 'box_read');
+    check('another guest’s box_read → not_found', snoop.status === 200 && Boolean(snoopEv) && snoopEv?.result?.ok === false && snoopEv?.result?.code === 'not_found', `status=${snoop.status} ${JSON.stringify(snoopEv?.result || {}).slice(0, 200)}`);
+    check('the rejected read never reached the Box gateway', (await mockGet(yStart)).filter((r) => r.connector === 'box').length === boxCountBeforeSnoop, JSON.stringify((await mockGet(yStart)).filter((r) => r.connector === 'box').map((r) => r.path).slice(-4)));
 
     await sleep(1700);
     const readBack = await Y.api('/api/chat', { method: 'POST', body: { text: `Read ${doc17?.name} from Box`, history: [] } });
@@ -952,12 +967,18 @@ async function main() {
     check('the read reply quotes the Box file', /cocoa powder|ingredients/i.test(readBack.json?.reply || ''), (readBack.json?.reply || '').slice(0, 160));
     check('the bytes came back through the Box connector download', (await mockGet(yStart)).some((r) => r.connector === 'box' && r.path === 'download' && r.name === doc17?.name), JSON.stringify((await mockGet(yStart)).filter((r) => r.connector === 'box').map((r) => r.path)));
 
-    // A guest reset wipes the chat session, never the owner’s Box archive.
+    // A guest reset wipes the chat session (including its Box file records), never the owner’s Box archive.
     const yReset = await Y.api('/api/reset', { method: 'POST', body: {} });
     const mock2 = await boxState();
     check('resetting the guest does not delete Box files', yReset.status === 200 && mock2.files.some((f) => f.name === doc17?.name), JSON.stringify(mock2.files.map((f) => f.name)));
+    const boxCountBeforeAfterReset = (await mockGet(yStart)).filter((r) => r.connector === 'box').length;
+    await sleep(1700);
+    const afterReset = await Y.api('/api/chat', { method: 'POST', body: { text: `Read ${doc17?.name} from Box`, history: [] } });
+    const afterEv = (afterReset.json?.toolEvents || []).find((e) => e.name === 'box_read');
+    check('after a reset the same guest can no longer read the file it saved → not_found', afterReset.status === 200 && afterEv?.result?.ok === false && afterEv?.result?.code === 'not_found', `status=${afterReset.status} ${JSON.stringify(afterEv?.result || {}).slice(0, 200)}`);
+    check('the post-reset read made no Box request', (await mockGet(yStart)).filter((r) => r.connector === 'box').length === boxCountBeforeAfterReset);
   } else if (MOCK_ADMIN === '') {
-    skipped('Box save/list/search/read checks (need MOCK_ADMIN_URL pointing at the scripted gateway)');
+    skipped('Box save/list/filter/read checks (need MOCK_ADMIN_URL pointing at the scripted gateway)');
   }
 
   console.log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped\n`);

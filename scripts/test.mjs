@@ -37,7 +37,7 @@ const iso = (ms) => new Date(ms).toISOString();
 
 function clearAll() {
   const db = dbmod.getDb();
-  for (const t of ['memory', 'reminders', 'inbox', 'stitches', 'briefings', 'documents']) db.exec(`DELETE FROM ${t}`);
+  for (const t of ['memory', 'reminders', 'inbox', 'stitches', 'briefings', 'documents', 'box_files']) db.exec(`DELETE FROM ${t}`);
   db.exec("DELETE FROM sessions WHERE kind = 'guest'");
 }
 
@@ -2038,14 +2038,6 @@ function fakeBoxGateway() {
           entries: list.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length, modified_at: f.modified_at })),
         });
       }
-      if (req.method === 'GET' && sub === '/2.0/search') {
-        const q = (u.searchParams.get('query') || '').toLowerCase();
-        const hits = [
-          ...state.folders.map((f) => ({ id: f.id, type: 'folder', name: f.name })),
-          ...state.files.map((f) => ({ id: f.id, type: 'file', name: f.name, size: f.bytes.length })),
-        ].filter((e) => e.name.toLowerCase().includes(q));
-        return json(200, { total_count: hits.length, entries: hits });
-      }
       if (req.method === 'POST' && sub === '/upload/files/content') {
         const boundary = /boundary=(.+)$/.exec(type)[1];
         const parts = parseMultipart(raw, boundary);
@@ -2126,7 +2118,7 @@ test('box: the archive folder is found in the root, created once on first use, a
   }
 });
 
-test('box: uploads go to /upload/files/content as multipart; list, search and download read back what was sent', async () => {
+test('box: uploads go to /upload/files/content as multipart; list, folder-only filter and download read back what was sent', async () => {
   const { server, state } = fakeBoxGateway();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const cfg = { connectors: { box: { id: 'conn_mock_box', provider: 'box', base_url: `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_mock_box` } }, box: { folder: 'Cocoa' } };
@@ -2162,11 +2154,18 @@ test('box: uploads go to /upload/files/content as multipart; list, search and do
     assert.equal(listed.entries.length, 1);
     assert.deepEqual(listed.entries[0], { id: saved.file.id, type: 'file', name: 'catatan-cokelat.txt', size: bytes.length, updated: '2026-12-27T13:30:00.000Z', url: saved.file.url });
 
+    // Filtering happens inside the "Cocoa" folder; the whole-account search endpoint is never called.
+    state.files.push({ id: '999001', name: 'cokelat-rahasia.txt', parent: '0', bytes: Buffer.from('private root file'), modified_at: null });
     const searched = await box.listBox(cfg, { query: 'cokelat' });
-    assert.equal(searched.scope, 'search');
+    assert.equal(searched.scope, 'folder');
     assert.equal(searched.query, 'cokelat');
-    assert.deepEqual(searched.entries.map((e) => e.name), ['catatan-cokelat.txt']);
+    assert.equal(searched.folder.name, 'Cocoa');
+    assert.deepEqual(searched.entries.map((e) => e.name), ['catatan-cokelat.txt'], 'a root-level file outside Cocoa is never listed');
     assert.equal((await box.listBox(cfg, { query: 'tidak-ada' })).entries.length, 0);
+    assert.equal(state.calls.some((c) => c.sub.includes('/2.0/search')), false, 'no request went to /2.0/search');
+    const membership = await box.boxFileInArchive(cfg, saved.file.id);
+    assert.equal(membership.entry.id, saved.file.id);
+    assert.equal(await box.boxFileInArchive(cfg, '999001'), null, 'a file outside Cocoa is not a member');
 
     const dl = await box.downloadBoxFile(cfg, saved.file.id);
     assert.equal(dl.file.name, 'catatan-cokelat.txt');
@@ -2200,7 +2199,8 @@ test('tools: save_to_box uploads the newest document, box_files finds it, box_re
   try {
     const sid = sessions.createGuest(L).id;
     const other = sessions.createGuest(L).id;
-    const ctx = { sid, lang: 'en', limiter: createLimiter(L) };
+    const ctx = { sid, sessionKind: 'guest', lang: 'en', limiter: createLimiter(L) };
+    const otherCtx = { ...ctx, sid: other };
     const names = tools.TOOLS.map((t) => t.function.name);
     assert.ok(names.includes('save_to_box') && names.includes('box_files') && names.includes('box_read'), 'the three Box tools are offered to the model');
     const prompt = (await import('../lib/agent.mjs')).buildSystemPrompt({ sid, lang: 'en' });
@@ -2225,7 +2225,11 @@ test('tools: save_to_box uploads the newest document, box_files finds it, box_re
     assert.match(saved.file.url, /^https:\/\/app\.box\.com\/file\/\d+$/);
     assert.equal(saved.document.id, made.document.id);
     assert.equal(state.files.length, 1);
-    const stored = (await import('../lib/store.mjs')).getDocument(sid, made.document.id);
+    const store2 = await import('../lib/store.mjs');
+    const recorded = store2.getBoxFile(sid, saved.file.id);
+    assert.ok(recorded && recorded.name === made.document.name && recorded.savedAt, 'save_to_box records sid, box file id, name and time in SQLite');
+    assert.equal(store2.getBoxFile(other, saved.file.id), null, 'another guest has no record of it');
+    const stored = store2.getDocument(sid, made.document.id);
     assert.deepEqual([...state.files[0].bytes], [...stored.bytes], 'the uploaded bytes are the document bytes');
     assert.equal(state.files[0].bytes.length, made.document.size);
 
@@ -2236,26 +2240,52 @@ test('tools: save_to_box uploads the newest document, box_files finds it, box_re
     assert.equal(state.files.length, 1);
 
     // A text note saved by id (an uploaded file) also goes up, and reads back through box_read.
-    const store2 = await import('../lib/store.mjs');
     const note = store2.addDocument(sid, { kind: 'txt', title: 'Catatan', name: 'catatan-cokelat.txt', mime: 'text/plain', bytes: Buffer.from('Susu, kakao, dan kayu manis untuk Koko.\n'), source: 'uploaded', text: 'Susu, kakao, dan kayu manis untuk Koko.' });
     const savedNote = await tools.runTool(ctx, 'save_to_box', { document_id: note.id });
     assert.equal(savedNote.ok, true, JSON.stringify(savedNote));
     assert.equal(savedNote.file.name, 'catatan-cokelat.txt');
     assert.equal(state.files.length, 2);
 
-    // List the archive folder.
+    // List this guest's own files — from SQLite, without calling Box.
+    const callsBeforeList = state.calls.length;
     const listed = await tools.runTool(ctx, 'box_files', {});
     assert.equal(listed.ok, true);
-    assert.equal(listed.scope, 'folder');
+    assert.equal(listed.scope, 'session');
+    assert.equal(listed.folder, null);
     assert.equal(listed.count, 2);
     assert.deepEqual(listed.files.map((f) => f.name).sort(), [made.document.name, 'catatan-cokelat.txt'].sort());
     assert.ok(listed.files.every((f) => f.url && f.id && f.type === 'file'));
 
-    // Search the whole account.
+    // Filter by name locally: no Box search, no gateway request at all.
     const found = await tools.runTool(ctx, 'box_files', { query: 'catatan' });
     assert.equal(found.ok, true);
-    assert.equal(found.scope, 'search');
+    assert.equal(found.scope, 'session');
+    assert.equal(found.query, 'catatan');
     assert.deepEqual(found.files.map((f) => f.name), ['catatan-cokelat.txt']);
+    assert.equal(state.calls.length, callsBeforeList, 'guest box_files never calls the Box gateway');
+
+    // Guest B cannot see or read guest A's files: no listing, no gateway call.
+    const otherList = await tools.runTool(otherCtx, 'box_files', {});
+    assert.equal(otherList.ok, true);
+    assert.equal(otherList.count, 0);
+    assert.deepEqual(otherList.files, []);
+    const otherSearch = await tools.runTool(otherCtx, 'box_files', { query: 'catatan' });
+    assert.equal(otherSearch.ok, true);
+    assert.equal(otherSearch.count, 0);
+    const callsBeforeSnoop = state.calls.length;
+    const otherRead = await tools.runTool(otherCtx, 'box_read', { file_id: saved.file.id });
+    assert.equal(otherRead.ok, false);
+    assert.equal(otherRead.code, 'not_found');
+    assert.match(otherRead.error, /isn't in the Box archive/);
+    assert.equal(state.calls.length, callsBeforeSnoop, 'guest B’s rejected read made no gateway request');
+
+    // A session without an explicit kind is denied by default before Box is contacted.
+    const noKind = await tools.runTool({ sid, lang: 'en', limiter: createLimiter(L) }, 'box_files', {});
+    assert.equal(noKind.ok, false);
+    assert.equal(noKind.code, 'box_forbidden');
+    assert.equal((await tools.runTool({ sid, lang: 'en', limiter: createLimiter(L) }, 'box_read', { file_id: saved.file.id })).code, 'box_forbidden');
+    assert.equal((await tools.runTool({ sid, lang: 'en', limiter: createLimiter(L) }, 'save_to_box', {})).code, 'box_forbidden');
+    assert.equal(state.calls.length, callsBeforeSnoop, 'denied calls never reached the gateway');
 
     // Read the Word file back from Box — the text inside is extracted again.
     const read = await tools.runTool(ctx, 'box_read', { file_id: saved.file.id });
@@ -2282,14 +2312,20 @@ test('tools: save_to_box uploads the newest document, box_files finds it, box_re
     assert.equal(noteRead.file.kind, 'txt');
     assert.match(noteRead.text, /kayu manis untuk Koko/);
 
-    // Errors: missing file, bad id, an unsupported type, an oversized file.
+    // Errors: an arbitrary id is not found with zero gateway calls; bad ids too.
+    const callsBeforeMissing = state.calls.length;
     const missing = await tools.runTool(ctx, 'box_read', { file_id: '123456' });
     assert.equal(missing.ok, false);
     assert.equal(missing.code, 'not_found');
     assert.match(missing.error, /isn't in the Box archive/);
+    assert.equal(state.calls.length, callsBeforeMissing, 'an id that is not this session’s own never reaches Box');
     const badId = await tools.runTool(ctx, 'box_read', { file_id: '../sekali' });
     assert.equal(badId.ok, false);
     assert.equal(badId.code, 'bad_id');
+    assert.equal(state.calls.length, callsBeforeMissing);
+    // Unsupported type / oversized file: recorded for this session so the read reaches Box and returns friendly errors.
+    store2.recordBoxFile(sid, { id: '888001', name: 'foto.png' });
+    store2.recordBoxFile(sid, { id: '888002', name: 'besar.pdf' });
     state.files.push({ id: '888001', name: 'foto.png', parent: saved.folder.id, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]), modified_at: null });
     const png = await tools.runTool({ ...ctx, lang: 'id' }, 'box_read', { file_id: '888001' });
     assert.equal(png.ok, false);
@@ -2306,10 +2342,134 @@ test('tools: save_to_box uploads the newest document, box_files finds it, box_re
   }
 });
 
+test('tools: a guest cannot claim the owner kind, and the owner only lists or reads inside the Cocoa folder', async () => {
+  clearAll();
+  const { server, state } = fakeBoxGateway();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const cfgPath = path.join(TMP, 'config.json');
+  const prevCfg = fs.readFileSync(cfgPath, 'utf8');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    connectors: { llm: { id: 'conn_test', provider: 'custom_api' }, box: { id: 'conn_mock_box', provider: 'box', base_url: `http://127.0.0.1:${server.address().port}/v1/gateway/box/conn_mock_box` } },
+    llm: [{ name: 'Test Provider', connector: 'llm', model: 'test-model' }],
+    box: { folder: 'Cocoa' },
+  }));
+  box.clearBoxCache();
+  try {
+    const owner = sessions.ownerSession();
+    const ownerCtx = { sid: owner.id, sessionKind: 'owner', lang: 'en', limiter: createLimiter(L) };
+    // A guest presenting the owner kind is refused before Box is contacted.
+    const guest = sessions.createGuest(L).id;
+    const spoof = await tools.runTool({ ...ownerCtx, sid: guest }, 'box_files', {});
+    assert.equal(spoof.ok, false);
+    assert.equal(spoof.code, 'box_forbidden');
+    assert.equal(state.calls.length, 0, 'the spoofed call never reached Box');
+
+    // Owner saves a note into the Cocoa folder.
+    const note = store.addDocument(owner.id, { kind: 'txt', title: 'Catatan', name: 'catatan-pemilik.txt', mime: 'text/plain', bytes: Buffer.from('Susu dan kayu manis untuk pemilik.\n'), source: 'uploaded', text: 'Susu dan kayu manis untuk pemilik.' });
+    const saved = await tools.runTool(ownerCtx, 'save_to_box', { document_id: note.id });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    const folderId = saved.folder.id;
+    // A private file in the Box account root, outside the Cocoa folder, plus another one inside the folder.
+    state.files.push({ id: '777001', name: 'pajak-2026.pdf', parent: '0', bytes: Buffer.from('private'), modified_at: null });
+    state.files.push({ id: '777002', name: 'resep-lain.txt', parent: folderId, bytes: Buffer.from('Cokelat panas.'), modified_at: null });
+
+    const listed = await tools.runTool(ownerCtx, 'box_files', {});
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.equal(listed.scope, 'folder');
+    assert.equal(listed.folder.name, 'Cocoa');
+    assert.deepEqual(listed.files.map((f) => f.name).sort(), ['catatan-pemilik.txt', 'resep-lain.txt'].sort(), 'the owner only sees the Cocoa folder');
+    const filtered = await tools.runTool(ownerCtx, 'box_files', { query: 'resep' });
+    assert.equal(filtered.ok, true);
+    assert.equal(filtered.scope, 'folder');
+    assert.deepEqual(filtered.files.map((f) => f.name), ['resep-lain.txt']);
+    assert.equal(state.calls.some((c) => c.sub.includes('/2.0/search')), false, 'no whole-account search call');
+
+    // Reading an id outside the Cocoa folder is refused without downloading that file.
+    const callsBefore = state.calls.length;
+    const outside = await tools.runTool(ownerCtx, 'box_read', { file_id: '777001' });
+    assert.equal(outside.ok, false);
+    assert.equal(outside.code, 'not_found');
+    assert.equal(state.calls.length - callsBefore, 1, 'only the folder listing is requested to check membership');
+    assert.equal(state.calls.some((c) => c.sub.includes('777001')), false, 'the file outside the archive is never fetched');
+
+    // Files inside the folder can still be read.
+    const inside = await tools.runTool(ownerCtx, 'box_read', { file_id: '777002' });
+    assert.equal(inside.ok, true, JSON.stringify(inside));
+    assert.match(inside.text, /Cokelat panas/);
+    const own = await tools.runTool(ownerCtx, 'box_read', { file_id: saved.file.id });
+    assert.equal(own.ok, true, JSON.stringify(own));
+    assert.match(own.text, /kayu manis untuk pemilik/);
+  } finally {
+    fs.writeFileSync(cfgPath, prevCfg);
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('store: reset and expiry delete a session’s box_files records; saving the same id again refreshes it', () => {
+  clearAll();
+  const t0 = new Date('2026-12-27T00:00:00Z');
+  const a = sessions.createGuest(L, t0);
+  store.recordBoxFile(a.id, { id: '5150', name: 'catatan-a.txt' });
+  assert.equal(store.listBoxFiles(a.id).total, 1);
+  const counts = store.resetSession(a.id);
+  assert.equal(counts.box_files, 1);
+  assert.equal(store.getBoxFile(a.id, '5150'), null, 'a reset session can no longer access the file');
+  assert.equal(store.listBoxFiles(a.id).total, 0);
+
+  // Expired guests are pruned together with their records.
+  const b = sessions.createGuest(L, t0);
+  store.recordBoxFile(b.id, { id: '5151', name: 'catatan-b.txt' });
+  const pruned = sessions.pruneSessions(L, new Date(t0.getTime() + (L.sessions.guestTtlHours + 1) * 3600_000));
+  assert.ok(pruned.expired >= 1);
+  assert.equal(sessions.getSession(b.id), null);
+  assert.equal(store.getBoxFile(b.id, '5151'), null);
+  assert.equal(store.listBoxFiles(b.id).total, 0);
+
+  // Resuming an expired session deletes it and its records too.
+  const c = sessions.createGuest(L, t0);
+  store.recordBoxFile(c.id, { id: '5152', name: 'catatan-c.txt' });
+  assert.equal(sessions.resumeSession(c.id, L, new Date(t0.getTime() + (L.sessions.guestTtlHours + 2) * 3600_000)), null);
+  assert.equal(store.getBoxFile(c.id, '5152'), null);
+  assert.equal(store.listBoxFiles(c.id).total, 0);
+
+  // Saving the same Box file id again refreshes the record instead of duplicating it.
+  const d = sessions.createGuest(L, t0);
+  store.recordBoxFile(d.id, { id: '5153', name: 'lama.txt' });
+  store.recordBoxFile(d.id, { id: '5153', name: 'baru.txt' });
+  assert.deepEqual(store.listBoxFiles(d.id).entries.map((e) => e.name), ['baru.txt']);
+  store.resetSession(d.id);
+});
+
+test('db: an older database without box_files opens safely, creates the table and keeps its rows', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  clearAll();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cocoa-olddb-'));
+  try {
+    const old = new DatabaseSync(path.join(dir, 'cocoa.db'));
+    old.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'en', created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+      CREATE TABLE documents (id TEXT PRIMARY KEY, sid TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, bytes BLOB NOT NULL, at TEXT NOT NULL);
+      INSERT INTO sessions VALUES ('g_old', 'guest', 'en', '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', '2027-01-02T00:00:00.000Z');
+      INSERT INTO documents VALUES ('d_old', 'g_old', 'txt', 'Lama', 'lama.txt', 'text/plain', 5, X'68656C6C6F', '2026-12-26T00:00:00.000Z');
+    `);
+    old.close();
+    const db = dbmod.getDb(dir);
+    const cols = db.prepare('PRAGMA table_info(box_files)').all().map((r) => r.name);
+    assert.deepEqual(cols, ['sid', 'box_file_id', 'name', 'saved_at']);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM documents').get().n, 1, 'existing documents survive the upgrade');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 1, 'existing sessions survive the upgrade');
+    db.prepare('INSERT INTO box_files (sid, box_file_id, name, saved_at) VALUES (?, ?, ?, ?)').run('g_old', '9001', 'baru.txt', '2026-12-29T00:00:00.000Z');
+    assert.equal(db.prepare('SELECT name FROM box_files WHERE sid = ? AND box_file_id = ?').get('g_old', '9001').name, 'baru.txt');
+    dbmod.closeDb(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('tools: Box tools report a missing connector or a Box outage without throwing', async () => {
   clearAll();
   const sid = sessions.createGuest(L).id;
-  const ctx = { sid, lang: 'id', limiter: createLimiter(L) };
+  const ctx = { sid, sessionKind: 'guest', lang: 'id', limiter: createLimiter(L) };
   // No box connector in config.json (rest of the suite runs without one).
   const noBox = await tools.runTool(ctx, 'save_to_box', {});
   assert.equal(noBox.ok, false);
@@ -2337,7 +2497,9 @@ test('tools: Box tools report a missing connector or a Box outage without throwi
     assert.equal(down.ok, false);
     assert.equal(down.code, 'box_down');
     assert.match(down.error, /arsip Box-nya/);
-    const listDown = await tools.runTool(ctx, 'box_files', {});
+    // A guest's own list is local; the owner's folder listing is the one that reaches Box.
+    const ownerCtx = { sid: sessions.ownerSession().id, sessionKind: 'owner', lang: 'id', limiter: createLimiter(L) };
+    const listDown = await tools.runTool(ownerCtx, 'box_files', {});
     assert.equal(listDown.ok, false);
     assert.equal(listDown.code, 'box_down');
   } finally {

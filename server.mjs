@@ -503,7 +503,7 @@ async function route(req, res) {
             });
           }
         }
-        const out = await runAgent({ sid: s.id, lang: s.lang, history, userText, limiter, demo, attachments });
+        const out = await runAgent({ sid: s.id, sessionKind: s.kind, lang: s.lang, history, userText, limiter, demo, attachments });
         // The demo flag is written with the records in runTool. Recipe
         // searches must never retag an existing personal fact as a demo item.
         return json(res, 200, {
