@@ -331,6 +331,7 @@ let speaker = null; // { token, btn, audio, url } — the reply currently being 
 let opened = false; // opening scene shrinks after first interaction
 let historyVersion = null;
 let stateRequest = 0;
+let latestStateRequest = null; // promise of the newest /api/state GET started by refreshState
 function newTranscript() {
   historyVersion = null;
   chatHistory = [];
@@ -481,13 +482,21 @@ function applyTexts({ silent = false } = {}) {
 
 /* ------------------------------ state sync ------------------------------ */
 
-async function refreshState(opts = {}) {
+function refreshState(opts = {}) {
   const request = ++stateRequest;
-  const st = await api('/api/state');
-  if (request !== stateRequest) return S;
-  applyState(st, opts);
-  schedulePoll();
-  return st;
+  const run = api('/api/state').then((st) => {
+    if (request === stateRequest) {
+      applyState(st, opts);
+      schedulePoll();
+    }
+    return st;
+  });
+  latestStateRequest = run;
+  // A newer refresh (the 2 s poll near a due time, a visibility change) can
+  // overtake this one while its GET is still in flight. Give the caller that
+  // newer response instead of this snapshot: Inside Out's pull() verifies the
+  // delete against what it gets back, and the snapshot is from before it.
+  return run.then((st) => (request === stateRequest ? st : latestStateRequest));
 }
 
 function applyState(st, { initial = false, away = false } = {}) {
