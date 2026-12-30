@@ -156,6 +156,19 @@ Code and docs in commit `aa69e10` (on `candidate/inside-out`): `public/index.htm
 
 **Rollback:** redeploy the previous revision (`5453a23`) with step 2 — the footer and fallback link go back to `/media/cocoa-demo.mp4`; both films remain on disk, no data is touched. Reverting only `95acb93` would bring back the pull/poll race; the server and data are unchanged by both directions.
 
+## Releasing the combined Blender + live film (30 Dec 2026)
+
+The primary demo [`demo/cocoa-inside-out.mp4`](../demo/cocoa-inside-out.mp4) is now a **45.0 s combined film**: a new original **Blender 4.5.18 LTS EEVEE** intro (4.0 s, 120 frames) and outro (5.0 s, 150 frames, a 3D monitor playing the real recorded live frames with a fading title card) around the unchanged **36.0 s real-time live recording** from 29 Dec 2026. 1280×720, 30 fps, H.264 High@4.0, yuv420p (BT.709), silent, English captions, **4,975,302 bytes**, faststart, SHA-256 `61f92d9bbc6b696e4b14e6ae0f4f108e6b1f42548e730e4f106b6ed4c30cae43`. The poster [`demo/cocoa-inside-out-preview.jpg`](../demo/cocoa-inside-out-preview.jpg) is now the outro title frame at 43.2 s (1280×720, 144,216 bytes). The original 44.2 s Blender film and 83.8 s voice take stay unchanged as bonuses. Measured timeline and caption text: [demo/STORYBOARD.md](../demo/STORYBOARD.md).
+
+Code and docs in commit `fdc87c3` (on `candidate/inside-out`): `public/index.html` and `public/app.js` labels now read “Watch the 45.0 s film — Blender + live demo” / “Tonton film 45 dtk — Blender + demo live” in the footer and the chat error fallback; `#video-link` and the fallback href still point at `/media/cocoa-inside-out.mp4`. `public/style.css` lets `.footer-links` wrap so the longer label still fits a 390 px viewport. `scripts/e2e.mjs` comment/check name updated (same HEAD/Range/under-10 MB/footer assertions; the filename and server allowlist did **not** change, and `server.mjs` is untouched). README, storyboard, architecture and testing docs updated. **No config, data, routes or database change.**
+
+1. **Git:** commit `fdc87c3`, push `candidate/inside-out`, fast-forward `main` to the same commit.
+2. **Push and restart:** `PATH="$HOME/.fly/bin:$PATH" ./deploy/03-push-and-serve.sh` → exit 0; the new film, poster, UI and bundled README pushed; `http` restarted; service ready.
+3. **Verified:** `GET /api/health` → `ok: true`, `process: "up"`, `startedAt: 2026-12-30T07:43:03.865Z`, `gateway: "ok"`, all six connectors `connected`; `provider.state: "no_calls_yet"` right after restart. `HEAD /media/cocoa-inside-out.mp4` → `200`, `video/mp4`, `content-length: 4975302`, `accept-ranges: bytes`, `cache-control: public, max-age=300`, empty body; `Range: bytes=0-15` → `206`, `content-range: bytes 0-15/4975302`, `ftyp`; full `GET` SHA-256 matches the local film exactly. Bonuses still `200` at their old sizes (`cocoa-demo.mp4` 44,578,312 B; `cocoa-voice-take.mp4` 3,547,262 B).
+4. **Browser check (headless Brave, live):** desktop 1280×900 and mobile 390×844, EN → ID: `#video-link` → `/media/cocoa-inside-out.mp4` with the new labels, `#voice-take-link` still present, no horizontal overflow at 390 px, **0 console/page errors**. Output: `/tmp/cocoa-combined/live-verify.out`. Unit 81 / 81 and local e2e 313 passed, 0 failed, 0 skipped (scripted mock gateway). The full live API e2e was not re-run: backend routes and storage did not change.
+
+**Rollback:** redeploy the previous revision (`47daacf`) with step 2 — this restores the 39.2 s live-only primary film, its poster and the old labels. No config, data or schema change in either direction.
+
 ## Nebius Token Factory mode (hackathon, 28 Dec 2026)
 
 No default behaviour changes: unless the Sprite's `data/config.json → llm` contains an entry with `"provider": "nebius"`, Cocoa keeps using Coarena → Groq through the Sprites gateway. To run the live Sprite in Nebius-only mode for the Nebius AI Builder Hackathon:
