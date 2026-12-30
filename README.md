@@ -4,11 +4,11 @@
 
 **Live demo:** https://cocoa-cambj.sprites.app · **Code:** https://github.com/galuh1300d/hackmas-cocoa (MIT)
 
-**Film — *Cocoa — Inside Out* (39.2 s, 1280×720, English captions, one real-time take recorded on the live Sprite):** [**watch `cocoa-inside-out.mp4`**](demo/cocoa-inside-out.mp4) · [poster](demo/cocoa-inside-out-preview.jpg)
+**Film — *Cocoa — Inside Out* (45.0 s, 1280×720, English captions, silent: a new Blender 4.5 EEVEE intro and outro around the full 36.0 s real-time recording on the live Sprite):** [**watch `cocoa-inside-out.mp4`**](demo/cocoa-inside-out.mp4) · [poster](demo/cocoa-inside-out-preview.jpg)
 
-[![Watch the 39.2 s live film: inside the care label, one remembered fact and a reminder still set](demo/cocoa-inside-out-preview.jpg)](demo/cocoa-inside-out.mp4)
+[![Watch the 45.0 s film: Blender 4.5 EEVEE intro and outro, with the real live Sprite recording playing on a 3D monitor](demo/cocoa-inside-out-preview.jpg)](demo/cocoa-inside-out.mp4)
 
-**Bonus videos:** [44.2 s Blender short film](demo/cocoa-demo.mp4) · [83.8 s voice take on the live Sprite](demo/cocoa-voice-take.mp4)
+**Bonus videos:** [44.2 s original Blender short film](demo/cocoa-demo.mp4) · [83.8 s voice take on the live Sprite](demo/cocoa-voice-take.mp4)
 
 <img src="demo/knitted.jpg" width="440" alt="Cocoa's outside after Knit: a tacky Christmas sweater with mismatched candy-stripe sleeves, blinking lights, pompoms, a swaying fringe, a mug face, a CINNAMON band and a counting-down bell">
 
@@ -51,7 +51,7 @@ One **Fly.io Sprite** (`cocoa`) runs the zero-dependency Node server, agent loop
 * **[docs/testing.md](docs/testing.md)** — every test run that actually happened, with numbers and known gaps.
 * **[deploy/README.md](deploy/README.md)** — deploy scripts, upgrade notes, rollback and how to check it worked.
 * **[docs/nebius-submission.md](docs/nebius-submission.md)** — separate Nebius AI Builder Hackathon draft and rules checklist.
-* **[demo/STORYBOARD.md](demo/STORYBOARD.md)** — measured timeline and captions for the live film, plus the Blender bonus and the voice take.
+* **[demo/STORYBOARD.md](demo/STORYBOARD.md)** — measured timeline and captions for the combined Blender + live film, plus the standalone Blender bonus and the voice take.
 
 ## Hack-mas submission
 
@@ -62,7 +62,7 @@ Submitted through the official Hack-mas form on **26 December 2026, 22:47 WIB** 
 * **What it does:** a personal agent on her own Fly.io Sprite who remembers facts on her disk and wears them on a tacky Christmas sweater; turned inside out, the care label is the memory store, and pulling a thread makes her forget one fact while the reminder still rings. She searches with Exa, writes real documents, listens and speaks, recalls with Pinecone and archives to Box.
 * **Sprites connectors used (six):** `cocoa-coarena`, `cocoa-llm`, `cocoa-exa`, `deepgram`, `pinecone`, `box`.
 * **Code:** https://github.com/galuh1300d/hackmas-cocoa
-* **Demo:** https://cocoa-cambj.sprites.app — film: [Cocoa — Inside Out](demo/cocoa-inside-out.mp4) (39.2 s, live Sprite) · bonus: [Blender short film](demo/cocoa-demo.mp4) (44.2 s) · [voice take](demo/cocoa-voice-take.mp4) (83.8 s, live Sprite)
+* **Demo:** https://cocoa-cambj.sprites.app — film: [Cocoa — Inside Out](demo/cocoa-inside-out.mp4) (45.0 s: Blender intro/outro + live Sprite recording) · bonus: [Blender short film](demo/cocoa-demo.mp4) (44.2 s) · [voice take](demo/cocoa-voice-take.mp4) (83.8 s, live Sprite)
 * **Share post:** https://x.com/galuh1300d/status/2136850619835277635 (tagged [@flydotio](https://x.com/flydotio) on X)
 
 The initial 26 December submission (Indonesian UI, JSON-file store, 53 s video) is preserved at commit [`b149c1c`](https://github.com/galuh1300d/hackmas-cocoa/commit/b149c1c).
