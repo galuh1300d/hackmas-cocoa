@@ -63,7 +63,7 @@ Submitted through the official Hack-mas form on **26 December 2026, 22:47 WIB** 
 * **Sprites connectors used (six):** `cocoa-coarena`, `cocoa-llm`, `cocoa-exa`, `deepgram`, `pinecone`, `box`.
 * **Code:** https://github.com/galuh1300d/hackmas-cocoa
 * **Demo:** https://cocoa-cambj.sprites.app — film: [Cocoa — Inside Out](demo/cocoa-inside-out.mp4) (45.0 s: Blender intro/outro + live Sprite recording) · bonus: [Blender short film](demo/cocoa-demo.mp4) (44.2 s) · [voice take](demo/cocoa-voice-take.mp4) (83.8 s, live Sprite)
-* **Share post:** https://x.com/galuh1300d/status/2136850619835277635 (tagged [@flydotio](https://x.com/flydotio) on X)
+* **Share posts:** https://x.com/galuh1300d/status/2136850619835277635 (26 Dec 2026) · https://x.com/galuh1300d/status/2138809249811853794 (1 Jan 2027, the 45.0 s combined film; both tagged [@flydotio](https://x.com/flydotio) on X)
 
 The initial 26 December submission (Indonesian UI, JSON-file store, 53 s video) is preserved at commit [`b149c1c`](https://github.com/galuh1300d/hackmas-cocoa/commit/b149c1c).
 
